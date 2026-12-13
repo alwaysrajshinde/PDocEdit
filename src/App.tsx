@@ -1,0 +1,850 @@
+import {
+  FileUp,
+  GitCompare,
+  Highlighter,
+  ImagePlus,
+  Layers,
+  MousePointer2,
+  PenTool,
+  RotateCw,
+  ScanText,
+  Search,
+  ShieldCheck,
+  Signature,
+  Square,
+  StickyNote,
+  Type,
+} from 'lucide-react';
+import { useCallback, useEffect, useReducer, useRef, useState, type DragEvent } from 'react';
+import { BottomToolbar } from './components/BottomToolbar';
+import { LeftSidebar } from './components/LeftSidebar';
+import {
+  ComparisonModal,
+  ExportModal,
+  FindReplaceBar,
+  MergeSplitModal,
+  PasswordModal,
+  SignatureModal,
+} from './components/Modals';
+import { PageWorkspace } from './components/PageWorkspace';
+import { RightSidebar } from './components/RightSidebar';
+import { TopToolbar } from './components/TopToolbar';
+import {
+  comparePdfDocuments,
+  type DocumentComparisonReport,
+} from './pdf/comparisonEngine';
+import { inspectPdfMetadataAndStructure } from './pdf/metadataInspector';
+import { runLocalOcrOnCanvas } from './pdf/ocrService';
+import { exportPdfDocument, parsePdfDocument } from './pdf/pdfEngine';
+import {
+  extractPdfOutline,
+  loadPdfJsDocument,
+  type PdfJsDocument,
+} from './pdf/pdfRenderer';
+import { createSamplePdfBytes } from './pdf/samplePdf';
+import { editorReducer, initialEditorState } from './state/editorReducer';
+
+function triggerDownload(bytes: Uint8Array, filename: string) {
+  const blob = new Blob([bytes.slice().buffer], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function App() {
+  const [state, dispatch] = useReducer(editorReducer, initialEditorState);
+  const [pdfJsDoc, setPdfJsDoc] = useState<PdfJsDocument | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+
+  // Modals & Floating Bars
+  const [showFind, setShowFind] = useState(false);
+  const [showMergeSplit, setShowMergeSplit] = useState(false);
+  const [showSignature, setShowSignature] = useState(false);
+  const [showExport, setShowExport] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [comparisonReport, setComparisonReport] = useState<DocumentComparisonReport | null>(null);
+  const [leftDrawerOpen, setLeftDrawerOpen] = useState(false);
+  const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    const saved = localStorage.getItem('pdf-studio-theme');
+    return saved === 'dark' ? 'dark' : 'light';
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('pdf-studio-theme', theme);
+  }, [theme]);
+
+  // Password prompt state
+  const [pendingPwFile, setPendingPwFile] = useState<{
+    name: string;
+    bytes: Uint8Array;
+    error?: string;
+  } | null>(null);
+
+  // Signature placement state
+  const [pendingSig, setPendingSig] = useState<{
+    dataUrl: string;
+    bytes: Uint8Array;
+  } | null>(null);
+
+  // OCR state
+  const [isOcrRunning, setIsOcrRunning] = useState(false);
+  const [ocrProgressText, setOcrProgressText] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const activeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const workspaceRef = useRef<HTMLElement | null>(null);
+  const findCursorRef = useRef<number>(0);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3800);
+  }, []);
+
+  const loadPdfFromBytes = useCallback(
+    async (bytes: Uint8Array, fileName: string, password?: string) => {
+      try {
+        const [{ doc }, parsedDoc, inspection] = await Promise.all([
+          loadPdfJsDocument(bytes, password),
+          parsePdfDocument(bytes),
+          inspectPdfMetadataAndStructure(bytes),
+        ]);
+        const outline = await extractPdfOutline(doc);
+
+        setPdfJsDoc((prev) => {
+          if (prev) prev.cleanup().catch(() => {});
+          return doc;
+        });
+
+        dispatch({
+          type: 'LOAD_DOCUMENT',
+          fileName,
+          bytes,
+          parsedDoc,
+          inspection,
+          outline,
+        });
+        if (window.innerWidth < 768 && parsedDoc.pages[0]) {
+          const fitZoom = Math.max(
+            0.35,
+            Math.min(1.0, (window.innerWidth - 28) / parsedDoc.pages[0].info.width),
+          );
+          dispatch({ type: 'SET_ZOOM', zoom: fitZoom });
+        }
+        setPendingPwFile(null);
+        showToast(`Loaded "${fileName}" (${parsedDoc.pageCount} pages)`);
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (
+          msg.toLowerCase().includes('password') ||
+          (typeof err === 'object' && err !== null && 'name' in err && (err as { name: string }).name === 'PasswordException')
+        ) {
+          setPendingPwFile({
+            name: fileName,
+            bytes,
+            error: password ? 'Incorrect password. Please try again.' : undefined,
+          });
+        } else {
+          showToast(`Failed to open PDF: ${msg}`);
+        }
+      }
+    },
+    [showToast],
+  );
+
+  const handleOpenFile = async (file: File) => {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    await loadPdfFromBytes(bytes, file.name);
+  };
+
+  const handleCloseDoc = useCallback(() => {
+    if (pdfJsDoc) {
+      pdfJsDoc.cleanup().catch(() => {});
+      setPdfJsDoc(null);
+    }
+    dispatch({ type: 'CLOSE_DOCUMENT' });
+    setShowFind(false);
+    setShowExport(false);
+    showToast('Document closed and cleared from memory');
+  }, [pdfJsDoc, showToast]);
+
+  // Ensure temporary document buffers are wiped on tab close
+  useEffect(() => {
+    const onUnload = () => {
+      if (state.originalBytes) {
+        state.originalBytes.fill(0);
+      }
+    };
+    window.addEventListener('beforeunload', onUnload);
+    return () => window.removeEventListener('beforeunload', onUnload);
+  }, [state.originalBytes]);
+
+  // Keyboard Shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT';
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        fileInputRef.current?.click();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && state.parsedDoc) {
+        e.preventDefault();
+        setShowExport(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && state.parsedDoc) {
+        e.preventDefault();
+        setShowFind((v) => !v);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && !isInput) {
+        e.preventDefault();
+        dispatch({ type: 'UNDO' });
+      } else if (
+        ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'z')
+      ) {
+        if (!isInput) {
+          e.preventDefault();
+          dispatch({ type: 'REDO' });
+        }
+      } else if ((e.ctrlKey || e.metaKey) && (e.key === '=' || e.key === '+')) {
+        e.preventDefault();
+        dispatch({ type: 'SET_ZOOM', zoom: state.zoom + 0.15 });
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '-') {
+        e.preventDefault();
+        dispatch({ type: 'SET_ZOOM', zoom: state.zoom - 0.15 });
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && !isInput && state.selectedItem) {
+        e.preventDefault();
+        const sel = state.selectedItem;
+        if (sel.kind === 'textRun') {
+          dispatch({
+            type: 'PATCH_TEXT_RUN',
+            origPageIndex: sel.origPageIndex,
+            opIndex: sel.opIndex,
+            patch: { deleted: true },
+          });
+        } else if (sel.kind === 'addedText') {
+          dispatch({ type: 'DELETE_ADDED_TEXT', id: sel.id });
+        } else if (sel.kind === 'addedImage') {
+          dispatch({ type: 'DELETE_ADDED_IMAGE', id: sel.id });
+        } else if (sel.kind === 'image') {
+          dispatch({
+            type: 'REMOVE_EXISTING_IMAGE',
+            origPageIndex: sel.origPageIndex,
+            opIndex: sel.opIndex,
+          });
+        } else if (sel.kind === 'annotation') {
+          dispatch({ type: 'DELETE_ANNOTATION', id: sel.id });
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [state.parsedDoc, state.zoom, state.selectedItem]);
+
+  const handleFindNext = (find: string, matchCase: boolean): number => {
+    if (!state.parsedDoc || !find) return 0;
+    const needle = matchCase ? find : find.toLowerCase();
+    const matches: Array<{ displayPage: number; origPage: number; opIndex: number }> = [];
+
+    state.pageOrder.forEach((origIdx, displayIdx) => {
+      const page = state.parsedDoc!.pages[origIdx];
+      if (!page) return;
+      for (const run of page.textRuns) {
+        const patch = state.textPatches[origIdx]?.[run.opIndex];
+        if (patch?.deleted) continue;
+        const txt = patch?.text ?? run.text;
+        const hay = matchCase ? txt : txt.toLowerCase();
+        if (hay.includes(needle)) {
+          matches.push({ displayPage: displayIdx, origPage: origIdx, opIndex: run.opIndex });
+        }
+      }
+    });
+
+    if (matches.length === 0) return 0;
+    const idx = findCursorRef.current % matches.length;
+    findCursorRef.current = idx + 1;
+    const m = matches[idx];
+    dispatch({ type: 'SET_CURRENT_PAGE', page: m.displayPage });
+    dispatch({
+      type: 'SELECT_ITEM',
+      item: { kind: 'textRun', origPageIndex: m.origPage, opIndex: m.opIndex },
+    });
+    return matches.length;
+  };
+
+  const handleRunOcr = async () => {
+    if (!state.parsedDoc || !activeCanvasRef.current) return;
+    const origIdx = state.pageOrder[state.currentPage];
+    const pageData = state.parsedDoc.pages[origIdx];
+    if (!pageData) return;
+
+    setIsOcrRunning(true);
+    try {
+      const blocks = await runLocalOcrOnCanvas(
+        activeCanvasRef.current,
+        state.currentPage,
+        pageData.info.width,
+        pageData.info.height,
+        (_, status) => setOcrProgressText(status),
+      );
+      for (const b of blocks) {
+        dispatch({ type: 'ADD_TEXT', item: b });
+      }
+      showToast(`Local OCR extracted ${blocks.length} editable text block(s)`);
+    } catch (err) {
+      showToast(`OCR failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setIsOcrRunning(false);
+      setOcrProgressText(null);
+    }
+  };
+
+  const buildExportResult = async () => {
+    if (!state.originalBytes) throw new Error('No document loaded');
+    const patchesMap = new Map<number, Map<number, (typeof state.textPatches)[number][number]>>();
+    for (const [pKey, opObj] of Object.entries(state.textPatches)) {
+      const inner = new Map<number, (typeof state.textPatches)[number][number]>();
+      for (const [opKey, patch] of Object.entries(opObj)) {
+        inner.set(Number(opKey), patch);
+      }
+      patchesMap.set(Number(pKey), inner);
+    }
+
+    const rotMap = new Map<number, number>();
+    for (const [k, v] of Object.entries(state.pageRotations)) {
+      rotMap.set(Number(k), v);
+    }
+
+    const removedImgMap = new Map<number, Set<number>>();
+    for (const [k, arr] of Object.entries(state.removedImageOps)) {
+      removedImgMap.set(Number(k), new Set(arr));
+    }
+
+    return exportPdfDocument({
+      originalBytes: state.originalBytes,
+      pageOrder: state.pageOrder,
+      pageRotations: rotMap,
+      textPatches: patchesMap,
+      removedImageOps: removedImgMap,
+      addedTexts: state.addedTexts,
+      addedImages: state.addedImages,
+      annotations: state.annotations,
+      metadata: state.metadata,
+      metadataEdits: state.metadataEdits,
+      updateModDate: state.updateModDate,
+    });
+  };
+
+  const handleOpenCompare = async () => {
+    if (!state.originalBytes) return;
+    try {
+      showToast('Generating comparison & integrity report...');
+      const { bytes: exportedBytes } = await buildExportResult();
+      const report = await comparePdfDocuments(state.originalBytes, exportedBytes);
+      setComparisonReport(report);
+    } catch (err) {
+      showToast(`Comparison failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleConfirmExport = async () => {
+    if (!state.originalBytes || !state.fileName) return;
+    setIsExporting(true);
+    try {
+      const { bytes, substitutions } = await buildExportResult();
+
+      dispatch({ type: 'SET_SUBSTITUTIONS', notices: substitutions });
+      dispatch({ type: 'MARK_SAVED' });
+
+      const outName = state.fileName.replace(/\.pdf$/i, '') + '-edited.pdf';
+      triggerDownload(bytes, outName);
+      setShowExport(false);
+      showToast(
+        substitutions.length > 0
+          ? `Exported "${outName}" (${substitutions.length} font substitution(s))`
+          : `Exported "${outName}" successfully`,
+      );
+    } catch (err) {
+      showToast(`Export failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleDrop = async (e: DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file && file.type === 'application/pdf') {
+      await handleOpenFile(file);
+    }
+  };
+
+  const modifiedRunsCount = Object.values(state.textPatches).reduce(
+    (acc, p) => acc + Object.keys(p).length,
+    0,
+  );
+  const addedItemsCount =
+    state.addedTexts.length + state.addedImages.length + state.annotations.length;
+
+  const currentOrigIdx = state.pageOrder[state.currentPage] ?? 0;
+  const currentPageData = state.parsedDoc?.pages[currentOrigIdx];
+
+  const handleFitWidth = useCallback(() => {
+    if (!currentPageData || !workspaceRef.current) return;
+    const availW = Math.max(240, workspaceRef.current.clientWidth - 40);
+    const rot = (state.pageRotations[currentOrigIdx] ?? currentPageData.info.rotation) % 180;
+    const pageW = rot === 90 ? currentPageData.info.height : currentPageData.info.width;
+    dispatch({ type: 'SET_ZOOM', zoom: availW / pageW });
+  }, [currentPageData, state.pageRotations, currentOrigIdx]);
+
+  return (
+    <div
+      className="app-shell"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDragging(true);
+      }}
+      onDragLeave={() => setIsDragging(false)}
+      onDrop={handleDrop}
+    >
+      {/* Hidden File Inputs */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="application/pdf"
+        style={{ display: 'none' }}
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          if (f) await handleOpenFile(f);
+          e.target.value = '';
+        }}
+      />
+
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/png,image/jpeg"
+        style={{ display: 'none' }}
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          if (!f || !currentPageData) return;
+          const bytes = new Uint8Array(await f.arrayBuffer());
+          const dataUrl = URL.createObjectURL(f);
+          const mimeType = f.type === 'image/png' ? 'image/png' : 'image/jpeg';
+          dispatch({
+            type: 'ADD_IMAGE',
+            item: {
+              id: `img-${Date.now()}`,
+              pageIndex: state.currentPage,
+              dataUrl,
+              bytes,
+              mimeType,
+              x: currentPageData.info.width / 2 - 90,
+              y: currentPageData.info.height / 2 - 60,
+              width: 180,
+              height: 120,
+            },
+          });
+          e.target.value = '';
+        }}
+      />
+
+      <TopToolbar
+        hasDoc={Boolean(state.parsedDoc)}
+        fileName={state.fileName}
+        isDirty={state.isDirty}
+        hasSignatures={Boolean(state.parsedDoc?.security.hasDigitalSignatures)}
+        canUndo={state.undoStack.length > 0}
+        canRedo={state.redoStack.length > 0}
+        activeTool={state.activeTool}
+        isOcrRunning={isOcrRunning}
+        isLeftOpen={leftDrawerOpen}
+        isRightOpen={rightDrawerOpen}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        onToggleLeft={() => {
+          setLeftDrawerOpen((v) => !v);
+          setRightDrawerOpen(false);
+        }}
+        onToggleRight={() => {
+          setRightDrawerOpen((v) => !v);
+          setLeftDrawerOpen(false);
+        }}
+        onOpenFile={() => fileInputRef.current?.click()}
+        onCloseDoc={handleCloseDoc}
+        onSelectTool={(tool) => dispatch({ type: 'SET_TOOL', tool })}
+        onUndo={() => dispatch({ type: 'UNDO' })}
+        onRedo={() => dispatch({ type: 'REDO' })}
+        onRotateLeft={() =>
+          dispatch({ type: 'ROTATE_PAGE', pageIndex: state.currentPage, deltaDeg: -90 })
+        }
+        onRotateRight={() =>
+          dispatch({ type: 'ROTATE_PAGE', pageIndex: state.currentPage, deltaDeg: 90 })
+        }
+        onToggleFind={() => setShowFind((v) => !v)}
+        onOpenMergeSplit={() => setShowMergeSplit(true)}
+        onRunOcr={handleRunOcr}
+        onOpenCompare={handleOpenCompare}
+        onOpenExport={() => setShowExport(true)}
+        onTriggerImageUpload={() => imageInputRef.current?.click()}
+        onOpenSignature={() => setShowSignature(true)}
+      />
+
+      <div className="editor-body">
+        {state.parsedDoc && pdfJsDoc ? (
+          <>
+            {(leftDrawerOpen || rightDrawerOpen) && (
+              <div
+                className="drawer-backdrop"
+                onClick={() => {
+                  setLeftDrawerOpen(false);
+                  setRightDrawerOpen(false);
+                }}
+              />
+            )}
+
+            <LeftSidebar
+              pdfJsDoc={pdfJsDoc}
+              pageOrder={state.pageOrder}
+              pageRotations={state.pageRotations}
+              currentPage={state.currentPage}
+              outline={state.outline}
+              isOpen={leftDrawerOpen}
+              onCloseDrawer={() => setLeftDrawerOpen(false)}
+              onSelectPage={(idx) => {
+                dispatch({ type: 'SET_CURRENT_PAGE', page: idx });
+                setLeftDrawerOpen(false);
+              }}
+              onReorderPage={(fromIndex, toIndex) =>
+                dispatch({ type: 'REORDER_PAGES', fromIndex, toIndex })
+              }
+              onDeletePage={(idx) => dispatch({ type: 'DELETE_PAGE', pageIndex: idx })}
+            />
+
+            <main
+              ref={workspaceRef}
+              className="main-workspace"
+              onWheel={(e) => {
+                if (e.ctrlKey || e.metaKey) {
+                  e.preventDefault();
+                  const delta = e.deltaY < 0 ? 0.1 : -0.1;
+                  dispatch({ type: 'SET_ZOOM', zoom: state.zoom + delta });
+                }
+              }}
+            >
+              {currentPageData && (
+                <PageWorkspace
+                  pdfJsDoc={pdfJsDoc}
+                  pageData={currentPageData}
+                  displayPageIndex={state.currentPage}
+                  origPageIndex={currentOrigIdx}
+                  rotation={state.pageRotations[currentOrigIdx] ?? currentPageData.info.rotation}
+                  zoom={state.zoom}
+                  activeTool={state.activeTool}
+                  selectedItem={state.selectedItem}
+                  textPatches={state.textPatches[currentOrigIdx] ?? {}}
+                  removedImageOps={state.removedImageOps[currentOrigIdx] ?? []}
+                  addedTexts={state.addedTexts}
+                  addedImages={state.addedImages}
+                  annotations={state.annotations}
+                  pendingSignatureDataUrl={pendingSig?.dataUrl ?? null}
+                  pendingSignatureBytes={pendingSig?.bytes ?? null}
+                  canvasRefOut={(c) => {
+                    activeCanvasRef.current = c;
+                  }}
+                  onSelectItem={(item) => dispatch({ type: 'SELECT_ITEM', item })}
+                  onPatchTextRun={(origPageIndex, opIndex, patch) =>
+                    dispatch({ type: 'PATCH_TEXT_RUN', origPageIndex, opIndex, patch })
+                  }
+                  onAddText={(item) => dispatch({ type: 'ADD_TEXT', item })}
+                  onUpdateAddedText={(id, updates) =>
+                    dispatch({ type: 'UPDATE_ADDED_TEXT', id, updates })
+                  }
+                  onUpdateAddedImage={(id, updates) =>
+                    dispatch({ type: 'UPDATE_ADDED_IMAGE', id, updates })
+                  }
+                  onAddAnnotation={(item) => dispatch({ type: 'ADD_ANNOTATION', item })}
+                  onSignaturePlaced={() => {
+                    setPendingSig(null);
+                    dispatch({ type: 'SET_TOOL', tool: 'select' });
+                  }}
+                />
+              )}
+            </main>
+
+            <RightSidebar
+              parsedDoc={state.parsedDoc}
+              inspection={state.inspection}
+              metadataEdits={state.metadataEdits}
+              isDirty={state.isDirty}
+              isOpen={rightDrawerOpen}
+              onCloseDrawer={() => setRightDrawerOpen(false)}
+              currentPage={state.currentPage}
+              pageOrder={state.pageOrder}
+              pageRotations={state.pageRotations}
+              selectedItem={state.selectedItem}
+              textPatches={state.textPatches}
+              addedTexts={state.addedTexts}
+              addedImages={state.addedImages}
+              annotations={state.annotations}
+              isOcrRunning={isOcrRunning}
+              ocrProgressText={ocrProgressText}
+              onPatchTextRun={(origPageIndex, opIndex, patch) =>
+                dispatch({ type: 'PATCH_TEXT_RUN', origPageIndex, opIndex, patch })
+              }
+              onUpdateAddedText={(id, updates) =>
+                dispatch({ type: 'UPDATE_ADDED_TEXT', id, updates })
+              }
+              onDeleteAddedText={(id) => dispatch({ type: 'DELETE_ADDED_TEXT', id })}
+              onRemoveExistingImage={(origPageIndex, opIndex) =>
+                dispatch({ type: 'REMOVE_EXISTING_IMAGE', origPageIndex, opIndex })
+              }
+              onUpdateAddedImage={(id, updates) =>
+                dispatch({ type: 'UPDATE_ADDED_IMAGE', id, updates })
+              }
+              onDeleteAddedImage={(id) => dispatch({ type: 'DELETE_ADDED_IMAGE', id })}
+              onDeleteAnnotation={(id) => dispatch({ type: 'DELETE_ANNOTATION', id })}
+              onUpdateMetadata={(field, value) =>
+                dispatch({ type: 'UPDATE_METADATA_FIELD', field, value })
+              }
+              onExportMetadataReport={() => {
+                if (!state.inspection) return;
+                const payload = JSON.stringify(
+                  {
+                    ...state.inspection,
+                    userMetadataEdits: state.metadataEdits,
+                  },
+                  null,
+                  2,
+                );
+                const blob = new Blob([payload], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `${(state.fileName || 'document').replace(/\.pdf$/i, '')}-metadata-report.json`;
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+              }}
+              onRunOcr={handleRunOcr}
+            />
+          </>
+        ) : (
+          <main className="main-workspace">
+            <div className={`start-sheet ${isDragging ? 'dragging' : ''}`}>
+              <h1 className="start-title">Open a PDF to edit</h1>
+              <p className="start-lead">
+                Edit existing text directly in the PDF content stream, inspect XMP metadata and
+                internal structure, and verify every change before exporting.
+              </p>
+              <div className="start-actions">
+                <button
+                  className="tb-btn primary"
+                  style={{ height: 40, padding: '0 20px', fontSize: 14 }}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <FileUp size={16} strokeWidth={1.75} />
+                  <span>Open PDF</span>
+                </button>
+                <button
+                  className="tb-btn secondary"
+                  style={{ height: 40, padding: '0 16px', fontSize: 14 }}
+                  onClick={async () => {
+                    const bytes = await createSamplePdfBytes();
+                    await loadPdfFromBytes(bytes, 'Sample-Proposal.pdf');
+                  }}
+                >
+                  Try sample PDF
+                </button>
+              </div>
+              <div className="start-meta-row">
+                <span className="start-meta-item">
+                  <ShieldCheck size={15} strokeWidth={1.75} />
+                  Local browser memory only
+                </span>
+                <span className="start-meta-item">Drop a file anywhere to open</span>
+              </div>
+            </div>
+          </main>
+        )}
+      </div>
+
+      {state.parsedDoc && (
+        <div className="mobile-tool-rail">
+          <button
+            className={`tb-btn ${state.activeTool === 'select' ? 'active' : ''}`}
+            onClick={() => dispatch({ type: 'SET_TOOL', tool: 'select' })}
+          >
+            <MousePointer2 size={15} />
+            <span>Edit</span>
+          </button>
+          <button
+            className={`tb-btn ${state.activeTool === 'addText' ? 'active' : ''}`}
+            onClick={() => dispatch({ type: 'SET_TOOL', tool: 'addText' })}
+          >
+            <Type size={15} />
+            <span>Text</span>
+          </button>
+          <button className="tb-btn" onClick={() => imageInputRef.current?.click()}>
+            <ImagePlus size={15} />
+            <span>Image</span>
+          </button>
+          <button
+            className={`tb-btn ${state.activeTool === 'highlight' ? 'active' : ''}`}
+            onClick={() => dispatch({ type: 'SET_TOOL', tool: 'highlight' })}
+          >
+            <Highlighter size={15} />
+            <span>Highlight</span>
+          </button>
+          <button
+            className={`tb-btn ${state.activeTool === 'rect' ? 'active' : ''}`}
+            onClick={() => dispatch({ type: 'SET_TOOL', tool: 'rect' })}
+          >
+            <Square size={15} />
+            <span>Rect</span>
+          </button>
+          <button
+            className={`tb-btn ${state.activeTool === 'note' ? 'active' : ''}`}
+            onClick={() => dispatch({ type: 'SET_TOOL', tool: 'note' })}
+          >
+            <StickyNote size={15} />
+            <span>Note</span>
+          </button>
+          <button
+            className={`tb-btn ${state.activeTool === 'ink' ? 'active' : ''}`}
+            onClick={() => dispatch({ type: 'SET_TOOL', tool: 'ink' })}
+          >
+            <PenTool size={15} />
+            <span>Draw</span>
+          </button>
+          <button className="tb-btn" onClick={() => setShowSignature(true)}>
+            <Signature size={15} />
+            <span>Sign</span>
+          </button>
+          <button className="tb-btn" onClick={() => setShowFind((v) => !v)}>
+            <Search size={15} />
+            <span>Find</span>
+          </button>
+          <button
+            className="tb-btn"
+            onClick={() =>
+              dispatch({ type: 'ROTATE_PAGE', pageIndex: state.currentPage, deltaDeg: 90 })
+            }
+          >
+            <RotateCw size={15} />
+            <span>Rotate</span>
+          </button>
+          <button className="tb-btn" onClick={handleRunOcr} disabled={isOcrRunning}>
+            <ScanText size={15} />
+            <span>{isOcrRunning ? 'OCR...' : 'OCR'}</span>
+          </button>
+          <button className="tb-btn" onClick={() => setShowMergeSplit(true)}>
+            <Layers size={15} />
+            <span>Merge</span>
+          </button>
+          <button className="tb-btn" onClick={handleOpenCompare}>
+            <GitCompare size={15} />
+            <span>Compare</span>
+          </button>
+        </div>
+      )}
+
+      {state.parsedDoc && (
+        <BottomToolbar
+          currentPage={state.currentPage}
+          totalPages={state.pageOrder.length}
+          zoom={state.zoom}
+          onSetPage={(page) => dispatch({ type: 'SET_CURRENT_PAGE', page })}
+          onSetZoom={(zoom) => dispatch({ type: 'SET_ZOOM', zoom })}
+          onFitWidth={handleFitWidth}
+        />
+      )}
+
+      {showFind && (
+        <FindReplaceBar
+          onClose={() => setShowFind(false)}
+          onFindNext={handleFindNext}
+          onReplaceAll={(find, replace, matchCase) => {
+            dispatch({ type: 'REPLACE_ALL_TEXT', find, replace, matchCase });
+            showToast(`Replaced all occurrences of "${find}"`);
+          }}
+        />
+      )}
+
+      {showSignature && (
+        <SignatureModal
+          onClose={() => setShowSignature(false)}
+          onConfirm={(dataUrl, bytes) => {
+            setPendingSig({ dataUrl, bytes });
+            setShowSignature(false);
+            dispatch({ type: 'SET_TOOL', tool: 'signature' });
+            showToast('Click anywhere on the page to place your signature');
+          }}
+        />
+      )}
+
+      {showMergeSplit && (
+        <MergeSplitModal
+          currentBytes={state.originalBytes}
+          totalPages={state.pageOrder.length}
+          onClose={() => setShowMergeSplit(false)}
+          onDownloadBytes={triggerDownload}
+          onLoadMerged={loadPdfFromBytes}
+        />
+      )}
+
+      {pendingPwFile && (
+        <PasswordModal
+          fileName={pendingPwFile.name}
+          error={pendingPwFile.error}
+          onCancel={() => setPendingPwFile(null)}
+          onSubmit={(pw) => loadPdfFromBytes(pendingPwFile.bytes, pendingPwFile.name, pw)}
+        />
+      )}
+
+      {showExport && state.fileName && (
+        <ExportModal
+          fileName={state.fileName}
+          hasSignatures={Boolean(state.parsedDoc?.security.hasDigitalSignatures)}
+          modifiedRunsCount={modifiedRunsCount}
+          addedItemsCount={addedItemsCount}
+          metadataEdits={state.metadataEdits}
+          updateModDate={state.updateModDate}
+          substitutions={state.lastSubstitutions}
+          isExporting={isExporting}
+          onToggleUpdateModDate={(val) => dispatch({ type: 'SET_UPDATE_MOD_DATE', value: val })}
+          onClose={() => setShowExport(false)}
+          onConfirmExport={handleConfirmExport}
+        />
+      )}
+
+      {comparisonReport && (
+        <ComparisonModal
+          report={comparisonReport}
+          onClose={() => setComparisonReport(null)}
+          onDownloadText={(content, filename, mime) => {
+            const blob = new Blob([content], { type: mime });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }}
+        />
+      )}
+
+      {toast && <div className="toast-banner">{toast}</div>}
+    </div>
+  );
+}
+
+export default App;

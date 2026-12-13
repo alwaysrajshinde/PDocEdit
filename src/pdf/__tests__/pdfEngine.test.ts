@@ -1,0 +1,371 @@
+import { PDFDocument, PDFName, PDFString, StandardFonts, rgb } from 'pdf-lib';
+import { describe, expect, it } from 'vitest';
+import { comparePdfDocuments, formatComparisonReportMarkdown } from '../comparisonEngine';
+import { parseToUnicodeCMap } from '../fontEncoding';
+import { inspectPdfMetadataAndStructure, parseXmpPacket } from '../metadataInspector';
+import {
+  exportPdfDocument,
+  extractPdfPages,
+  mergePdfDocuments,
+  parsePdfDocument,
+} from '../pdfEngine';
+import { editorReducer, initialEditorState } from '../../state/editorReducer';
+
+async function createSamplePdf(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  doc.setTitle('Quarterly Report');
+  doc.setAuthor('Jane Doe');
+
+  const helv = await doc.embedFont(StandardFonts.Helvetica);
+  const helvBold = await doc.embedFont(StandardFonts.HelveticaBold);
+
+  // Page 1: Title, table border, and data cells
+  const p1 = doc.addPage([612, 792]);
+  p1.drawText('Invoice #1042', { x: 50, y: 720, size: 20, font: helvBold, color: rgb(0, 0, 0) });
+  p1.drawRectangle({ x: 50, y: 600, width: 500, height: 80, borderColor: rgb(0, 0, 0), borderWidth: 1 });
+  p1.drawText('Subtotal: $250.00', { x: 60, y: 650, size: 12, font: helv, color: rgb(0.1, 0.1, 0.1) });
+  p1.drawText('Footer Confidential', { x: 50, y: 40, size: 10, font: helv, color: rgb(0.4, 0.4, 0.4) });
+
+  // Page 2
+  const p2 = doc.addPage([612, 792]);
+  p2.drawText('Second Page Summary', { x: 50, y: 720, size: 16, font: helvBold });
+
+  return new Uint8Array(await doc.save());
+}
+
+describe('PDF Content-Stream Engine & Editor', () => {
+  it('parses existing text runs, metadata, and page dimensions', async () => {
+    const bytes = await createSamplePdf();
+    const parsed = await parsePdfDocument(bytes);
+
+    expect(parsed.pageCount).toBe(2);
+    expect(parsed.metadata.title).toBe('Quarterly Report');
+    expect(parsed.metadata.author).toBe('Jane Doe');
+    expect(parsed.pages[0].info.width).toBe(612);
+    expect(parsed.pages[0].info.height).toBe(792);
+
+    const texts = parsed.pages[0].textRuns.map((r) => r.text);
+    expect(texts).toContain('Invoice #1042');
+    expect(texts).toContain('Subtotal: $250.00');
+    expect(texts).toContain('Footer Confidential');
+  });
+
+  it('genuinely modifies existing text in the PDF content stream and preserves surrounding content', async () => {
+    const bytes = await createSamplePdf();
+    const parsed = await parsePdfDocument(bytes);
+    const subtotalRun = parsed.pages[0].textRuns.find((r) => r.text.includes('Subtotal'));
+    const footerRun = parsed.pages[0].textRuns.find((r) => r.text.includes('Footer'));
+    expect(subtotalRun).toBeDefined();
+    expect(footerRun).toBeDefined();
+
+    const patches = new Map([[0, new Map([[subtotalRun!.opIndex, { text: 'Subtotal: $999.00', fontSize: 14, color: { r: 0.8, g: 0.1, b: 0.1 } }]])]]);
+
+    const { bytes: exportedBytes } = await exportPdfDocument({
+      originalBytes: bytes,
+      pageOrder: [0, 1],
+      pageRotations: new Map(),
+      textPatches: patches,
+      removedImageOps: new Map(),
+      addedTexts: [],
+      addedImages: [],
+      annotations: [],
+    });
+
+    const reParsed = await parsePdfDocument(exportedBytes);
+    const reTexts = reParsed.pages[0].textRuns.map((r) => r.text);
+
+    expect(reTexts).toContain('Subtotal: $999.00');
+    expect(reTexts).not.toContain('Subtotal: $250.00');
+    expect(reTexts).toContain('Invoice #1042');
+    expect(reTexts).toContain('Footer Confidential');
+
+    const updatedRun = reParsed.pages[0].textRuns.find((r) => r.text === 'Subtotal: $999.00');
+    expect(updatedRun?.fontSize).toBe(14);
+    expect(updatedRun?.color.r).toBeCloseTo(0.8, 1);
+
+    // Ensure footer stayed at its exact original coordinates
+    const reFooter = reParsed.pages[0].textRuns.find((r) => r.text === 'Footer Confidential');
+    expect(reFooter?.x).toBeCloseTo(footerRun!.x, 1);
+    expect(reFooter?.y).toBeCloseTo(footerRun!.y, 1);
+    expect(reParsed.metadata.title).toBe('Quarterly Report');
+  });
+
+  it('genuinely deletes text from the exported PDF content stream', async () => {
+    const bytes = await createSamplePdf();
+    const parsed = await parsePdfDocument(bytes);
+    const footerRun = parsed.pages[0].textRuns.find((r) => r.text.includes('Footer'));
+    expect(footerRun).toBeDefined();
+
+    const patches = new Map([[0, new Map([[footerRun!.opIndex, { deleted: true }]])]]);
+    const { bytes: exported } = await exportPdfDocument({
+      originalBytes: bytes,
+      pageOrder: [0, 1],
+      pageRotations: new Map(),
+      textPatches: patches,
+      removedImageOps: new Map(),
+      addedTexts: [],
+      addedImages: [],
+      annotations: [],
+    });
+
+    const reParsed = await parsePdfDocument(exported);
+    const texts = reParsed.pages[0].textRuns.map((r) => r.text);
+    expect(texts).not.toContain('Footer Confidential');
+    expect(texts).toContain('Invoice #1042');
+  });
+
+  it('supports page rotation, reordering, extraction, and merging', async () => {
+    const bytes = await createSamplePdf();
+    const { bytes: rotatedReordered } = await exportPdfDocument({
+      originalBytes: bytes,
+      pageOrder: [1, 0],
+      pageRotations: new Map([[1, 90]]),
+      textPatches: new Map(),
+      removedImageOps: new Map(),
+      addedTexts: [],
+      addedImages: [],
+      annotations: [],
+    });
+
+    const reParsed = await parsePdfDocument(rotatedReordered);
+    expect(reParsed.pageCount).toBe(2);
+    expect(reParsed.pages[0].info.rotation).toBe(90);
+    expect(reParsed.pages[0].textRuns[0].text).toBe('Second Page Summary');
+
+    const extracted = await extractPdfPages(bytes, [1]);
+    const extractedParsed = await parsePdfDocument(extracted);
+    expect(extractedParsed.pageCount).toBe(1);
+    expect(extractedParsed.pages[0].textRuns[0].text).toBe('Second Page Summary');
+
+    const merged = await mergePdfDocuments([bytes, extracted]);
+    const mergedParsed = await parsePdfDocument(merged);
+    expect(mergedParsed.pageCount).toBe(3);
+  });
+
+  it('parses ToUnicode CMap for Type0/CID fonts', () => {
+    const cmap = `
+      begincodespacerange
+      <0000> <FFFF>
+      endcodespacerange
+      beginbfchar
+      <0003> <0041>
+      <0004> <0042>
+      endbfchar
+      beginbfrange
+      <0010> <0012> <0030>
+      endbfrange
+    `;
+    const { toUnicode, fromUnicode, bytesPerChar } = parseToUnicodeCMap(cmap);
+    expect(bytesPerChar).toBe(2);
+    expect(toUnicode.get(0x0003)).toBe('A');
+    expect(toUnicode.get(0x0010)).toBe('0');
+    expect(toUnicode.get(0x0012)).toBe('2');
+    expect(fromUnicode.get('B')).toBe(0x0004);
+  });
+
+  it('detects digital signatures in AcroForm fields', async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([400, 400]);
+    const sigField = doc.context.obj({
+      FT: PDFName.of('Sig'),
+      T: 'Signature1',
+    });
+    const sigRef = doc.context.register(sigField);
+    const acroForm = doc.context.obj({
+      Fields: [sigRef],
+    });
+    doc.catalog.set(PDFName.of('AcroForm'), acroForm);
+
+    const bytes = new Uint8Array(await doc.save());
+    const parsed = await parsePdfDocument(bytes);
+    expect(parsed.security.hasDigitalSignatures).toBe(true);
+    expect(parsed.security.signatureCount).toBe(1);
+  });
+
+  it('supports undo/redo and wipes memory on CLOSE_DOCUMENT', async () => {
+    const bytes = await createSamplePdf();
+    const parsed = await parsePdfDocument(bytes);
+    const inspection = await inspectPdfMetadataAndStructure(bytes);
+
+    let state = editorReducer(initialEditorState, {
+      type: 'LOAD_DOCUMENT',
+      fileName: 'test.pdf',
+      bytes,
+      parsedDoc: parsed,
+      inspection,
+      outline: [],
+    });
+    expect(state.isDirty).toBe(false);
+
+    state = editorReducer(state, {
+      type: 'PATCH_TEXT_RUN',
+      origPageIndex: 0,
+      opIndex: parsed.pages[0].textRuns[0].opIndex,
+      patch: { text: 'Updated Title' },
+    });
+    expect(state.isDirty).toBe(true);
+    expect(state.undoStack.length).toBe(1);
+
+    state = editorReducer(state, { type: 'UNDO' });
+    expect(state.isDirty).toBe(false);
+    expect(state.redoStack.length).toBe(1);
+
+    state = editorReducer(state, { type: 'REDO' });
+    expect(state.isDirty).toBe(true);
+
+    const bufRef = state.originalBytes!;
+    state = editorReducer(state, { type: 'CLOSE_DOCUMENT' });
+    expect(state.originalBytes).toBeNull();
+    expect(bufRef.every((b) => b === 0)).toBe(true);
+  });
+
+  it('inspects metadata, XMP consistency, internal structure, and preserves catalog on export', async () => {
+    const doc = await PDFDocument.create();
+    doc.setTitle('Audit Report');
+    doc.setAuthor('Alice');
+    doc.catalog.set(PDFName.of('Lang'), PDFString.of('en-US'));
+    const helv = await doc.embedFont(StandardFonts.Helvetica);
+    const p1 = doc.addPage([612, 792]);
+    p1.drawText('Original Line', { x: 50, y: 700, size: 12, font: helv });
+    const p2 = doc.addPage([612, 792]);
+    p2.drawText('Untouched Page 2', { x: 50, y: 700, size: 12, font: helv });
+
+    const origBytes = new Uint8Array(await doc.save());
+    const origMeta = await inspectPdfMetadataAndStructure(origBytes);
+    expect(origMeta.standard.title).toBe('Audit Report');
+    expect(origMeta.standard.language).toBe('en-US');
+    expect(origMeta.piiWarnings.some((w) => w.includes('Alice'))).toBe(true);
+    expect(origMeta.structure.catalogKeys).toContain('Lang');
+
+    // Parse XMP packet with intentional mismatch
+    const xmp = parseXmpPacket(
+      '<x:xmpmeta><rdf:RDF><rdf:Description><dc:title><rdf:Alt><rdf:li>Different Title</rdf:li></rdf:Alt></dc:title><xmpMM:DocumentID>uuid:123</xmpMM:DocumentID></rdf:Description></rdf:RDF></x:xmpmeta>',
+      origMeta.standard,
+    );
+    expect(xmp.present).toBe(true);
+    expect(xmp.documentId).toBe('uuid:123');
+    expect(xmp.consistencyIssues.length).toBe(1);
+
+    // Edit page 1 text & title, keep page 2 untouched
+    const origParsed = await parsePdfDocument(origBytes);
+    const patches = new Map([[0, new Map([[origParsed.pages[0].textRuns[0].opIndex, { text: 'Edited Line' }]])]]);
+    const { bytes: exportedBytes } = await exportPdfDocument({
+      originalBytes: origBytes,
+      pageOrder: [0, 1],
+      pageRotations: new Map(),
+      textPatches: patches,
+      removedImageOps: new Map(),
+      addedTexts: [],
+      addedImages: [],
+      annotations: [],
+      metadataEdits: { title: 'Audit Report v2' },
+      updateModDate: true,
+    });
+
+    const report = await comparePdfDocuments(origBytes, exportedBytes);
+    expect(report.preservedCatalogKeys).toContain('Lang');
+    expect(report.unchangedPages).toEqual([2]);
+    expect(report.pageDiffs[0].modifiedRuns).toEqual([
+      { before: 'Original Line', after: 'Edited Line' },
+    ]);
+    const titleDiff = report.metadataDiff.find((m) => m.field === 'Title');
+    expect(titleDiff?.status).toBe('modified');
+    expect(titleDiff?.exported).toBe('Audit Report v2');
+
+    const md = formatComparisonReportMarkdown(report);
+    expect(md).toContain('PDF Integrity & Comparison Report');
+    expect(md).toContain('Unchanged Pages: 2');
+  });
+
+  it('extracts and edits text inside Form XObjects and moves text runs accurately', async () => {
+    const doc = await PDFDocument.create();
+    const helv = await doc.embedFont(StandardFonts.Helvetica);
+
+    // Create a Form XObject containing text (common in Chrome/Canva/LaTeX PDFs)
+    const formStream = doc.context.flateStream('BT /F1 14 Tf 10 20 Td (Form XObject Text) Tj ET');
+    formStream.dict.set(PDFName.of('Type'), PDFName.of('XObject'));
+    formStream.dict.set(PDFName.of('Subtype'), PDFName.of('Form'));
+    formStream.dict.set(PDFName.of('BBox'), doc.context.obj([0, 0, 300, 100]));
+    formStream.dict.set(
+      PDFName.of('Resources'),
+      doc.context.obj({ Font: { F1: helv.ref } }),
+    );
+    const formRef = doc.context.register(formStream);
+
+    const page = doc.addPage([612, 792]);
+    const pageRes = page.node.Resources()!;
+    pageRes.set(PDFName.of('XObject'), doc.context.obj({ Fm1: formRef }));
+    const contentStream = doc.context.flateStream('q 1 0 0 1 50 600 cm /Fm1 Do Q');
+    page.node.set(PDFName.of('Contents'), doc.context.register(contentStream));
+
+    const bytes = new Uint8Array(await doc.save());
+    const parsed = await parsePdfDocument(bytes);
+    expect(parsed.pages[0].textRuns.length).toBe(1);
+    const run = parsed.pages[0].textRuns[0];
+    expect(run.text).toBe('Form XObject Text');
+    expect(run.formXObjectName).toBe('Fm1');
+    expect(run.x).toBeCloseTo(60, 1);
+    expect(run.y).toBeCloseTo(620, 1);
+
+    // Edit text and move by (+25, -15)
+    const patches = new Map([[0, new Map([[run.opIndex, { text: 'Updated Form Text', dx: 25, dy: -15 }]])]]);
+    const { bytes: exported } = await exportPdfDocument({
+      originalBytes: bytes,
+      pageOrder: [0],
+      pageRotations: new Map(),
+      textPatches: patches,
+      removedImageOps: new Map(),
+      addedTexts: [],
+      addedImages: [],
+      annotations: [],
+    });
+
+    const reParsed = await parsePdfDocument(exported);
+    expect(reParsed.pages[0].textRuns[0].text).toBe('Updated Form Text');
+    expect(reParsed.pages[0].textRuns[0].x).toBeCloseTo(85, 1);
+    expect(reParsed.pages[0].textRuns[0].y).toBeCloseTo(605, 1);
+  });
+
+  it('groups split Tj fragments on the same baseline while keeping distant columns separate', async () => {
+    const doc = await PDFDocument.create();
+    const helv = await doc.embedFont(StandardFonts.Helvetica);
+    const page = doc.addPage([612, 792]);
+    const pageRes = page.node.Resources()!;
+    pageRes.set(PDFName.of('Font'), doc.context.obj({ F1: helv.ref }));
+
+    // Emit "Hello", "World", "2026" as separate Tj operators on y=700, plus a distant column at x=350
+    const stream = doc.context.flateStream(
+      'BT /F1 12 Tf 50 700 Td (Hello) Tj 32 0 Td (World) Tj 36 0 Td (2026) Tj 240 0 Td (Column2) Tj ET',
+    );
+    page.node.set(PDFName.of('Contents'), doc.context.register(stream));
+
+    const bytes = new Uint8Array(await doc.save());
+    const parsed = await parsePdfDocument(bytes);
+
+    expect(parsed.pages[0].textRuns.length).toBe(2);
+    expect(parsed.pages[0].textRuns[0].text).toBe('Hello World 2026');
+    expect(parsed.pages[0].textRuns[0].groupedOpIndices?.length).toBe(3);
+    expect(parsed.pages[0].textRuns[1].text).toBe('Column2');
+
+    // Edit the grouped phrase and export
+    const leadOp = parsed.pages[0].textRuns[0].opIndex;
+    const patches = new Map([[0, new Map([[leadOp, { text: 'Updated Phrase' }]])]]);
+    const { bytes: exported } = await exportPdfDocument({
+      originalBytes: bytes,
+      pageOrder: [0],
+      pageRotations: new Map(),
+      textPatches: patches,
+      removedImageOps: new Map(),
+      addedTexts: [],
+      addedImages: [],
+      annotations: [],
+    });
+
+    const reParsed = await parsePdfDocument(exported);
+    const texts = reParsed.pages[0].textRuns.map((r) => r.text);
+    expect(texts).toContain('Updated Phrase');
+    expect(texts).toContain('Column2');
+    expect(texts.join(' ')).not.toContain('World');
+    expect(texts.join(' ')).not.toContain('2026');
+  });
+});
