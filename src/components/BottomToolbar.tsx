@@ -129,6 +129,19 @@ export function BottomToolbar({
           <Maximize2 size={14} />
           <span className="desktop-only">Fit</span>
         </button>
+        <span
+          className="mono desktop-only"
+          style={{
+            fontSize: 11,
+            color: 'var(--text-muted)',
+            marginLeft: 8,
+            paddingLeft: 8,
+            borderLeft: '1px solid var(--hairline)',
+          }}
+          title={`Build ${__BUILD_TIME__} UTC`}
+        >
+          v{__APP_VERSION__}
+        </span>
       </div>
     </footer>
   );

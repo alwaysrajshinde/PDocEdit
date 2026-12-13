@@ -225,7 +225,12 @@ export function MobileToolsSheet(props: MobileToolsSheetProps) {
       <div className="mobile-tools-sheet">
         <div className="mobile-sheet-handle" />
         <div className="sidebar-header" style={{ padding: '8px 16px' }}>
-          <span>Tools &amp; Actions</span>
+          <span>
+            Tools &amp; Actions{' '}
+            <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 400 }}>
+              v{__APP_VERSION__}
+            </span>
+          </span>
           <button className="icon-mini-btn" onClick={onClose} aria-label="Close tools">
             <X size={16} />
           </button>
