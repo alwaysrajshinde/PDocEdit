@@ -393,17 +393,26 @@ export async function exportPdfDocument(
       page.setRotation(degrees(targetRot));
     }
 
-    // 1. Patch existing content stream if there are text patches or removed images
-    const pagePatches = options.textPatches.get(origIdx);
+    // 1. Patch existing content stream if there are text patches, redactions, or removed images
+    const rawPagePatches = options.textPatches.get(origIdx);
+    const redactBoxes = options.annotations.filter(
+      (a) => a.pageIndex === outIdx && a.kind === 'redact',
+    );
     const removedImgs = options.removedImageOps.get(origIdx);
 
-    if ((pagePatches && pagePatches.size > 0) || (removedImgs && removedImgs.size > 0)) {
+    if (
+      (rawPagePatches && rawPagePatches.size > 0) ||
+      redactBoxes.length > 0 ||
+      (removedImgs && removedImgs.size > 0)
+    ) {
       const fonts = getPageFontResources(outDoc, page.node);
       const mainPatches = new Map<number, TextRunPatch>();
       const formPatchesByIdx = new Map<number, Map<number, TextRunPatch>>();
 
-      if (pagePatches) {
-        // Expand grouped-run patches so all constituent operators in a grouped phrase are updated/cleared
+      const pagePatches = new Map<number, TextRunPatch>(rawPagePatches ?? []);
+
+      if (pagePatches.size > 0 || redactBoxes.length > 0) {
+        // Expand grouped-run patches & apply permanent redaction deletions
         const rawContentsForGroup = decodePageContents(outDoc, page);
         const opsForGroup = groupTokensIntoOps(tokenizeContentStream(rawContentsForGroup));
         const { textRuns: mainRawRuns, doInvocations: mainDos } = extractPageElements(
@@ -428,6 +437,23 @@ export async function exportPdfDocument(
           });
           allRawRuns.push(...fmExt.textRuns);
         }
+
+        // Permanently delete any text run whose bounding box intersects a redaction box
+        if (redactBoxes.length > 0) {
+          for (const run of allRawRuns) {
+            const rx1 = run.x;
+            const ry1 = run.y - run.height * 0.2;
+            const rx2 = run.x + run.width;
+            const ry2 = run.y + run.height * 0.9;
+            const hitsRedact = redactBoxes.some(
+              (b) => rx1 < b.x + b.width && rx2 > b.x && ry1 < b.y + b.height && ry2 > b.y,
+            );
+            if (hitsRedact) {
+              pagePatches.set(run.opIndex, { deleted: true });
+            }
+          }
+        }
+
         const groupedByLeadOp = new Map(
           groupTextRuns(allRawRuns).map((r) => [r.opIndex, r]),
         );
@@ -641,6 +667,15 @@ export async function exportPdfDocument(
           color: rgb(ann.color.r, ann.color.g, ann.color.b),
           opacity: ann.opacity,
         });
+      } else if (ann.kind === 'redact') {
+        page.drawRectangle({
+          x: ann.x,
+          y: ann.y,
+          width: ann.width,
+          height: ann.height,
+          color: rgb(0, 0, 0),
+          opacity: 1,
+        });
       } else if (ann.kind === 'rect') {
         page.drawRectangle({
           x: ann.x,
@@ -734,4 +769,27 @@ export async function splitPdfRanges(
     results.push(await extractPdfPages(sourceBytes, range));
   }
   return results;
+}
+
+/**
+ * Converts one or more captured/uploaded PNG or JPEG images into a multi-page PDF
+ * sized to fit Letter/A4 proportions while preserving image aspect ratios.
+ */
+export async function createPdfFromImages(
+  images: Array<{ bytes: Uint8Array; mimeType: 'image/png' | 'image/jpeg' }>,
+): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  for (const img of images) {
+    const embedded =
+      img.mimeType === 'image/png'
+        ? await doc.embedPng(img.bytes)
+        : await doc.embedJpg(img.bytes);
+    const maxW = 595; // A4 width in pt
+    const scale = embedded.width > maxW ? maxW / embedded.width : 1;
+    const w = embedded.width * scale;
+    const h = embedded.height * scale;
+    const page = doc.addPage([w, h]);
+    page.drawImage(embedded, { x: 0, y: 0, width: w, height: h });
+  }
+  return new Uint8Array(await doc.save());
 }

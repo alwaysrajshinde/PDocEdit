@@ -1,4 +1,4 @@
-import { FileUp, ShieldCheck } from 'lucide-react';
+import { Camera, FileUp, ShieldCheck } from 'lucide-react';
 import { useCallback, useEffect, useReducer, useRef, useState, type DragEvent } from 'react';
 import { BottomToolbar } from './components/BottomToolbar';
 import { LeftSidebar } from './components/LeftSidebar';
@@ -25,7 +25,7 @@ import {
 } from './pdf/comparisonEngine';
 import { inspectPdfMetadataAndStructure } from './pdf/metadataInspector';
 import { runLocalOcrOnCanvas } from './pdf/ocrService';
-import { exportPdfDocument, parsePdfDocument } from './pdf/pdfEngine';
+import { createPdfFromImages, exportPdfDocument, parsePdfDocument } from './pdf/pdfEngine';
 import {
   extractPdfOutline,
   loadPdfJsDocument,
@@ -56,7 +56,10 @@ export function App() {
   const [showSignature, setShowSignature] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
-  const [comparisonReport, setComparisonReport] = useState<DocumentComparisonReport | null>(null);
+  const [comparisonState, setComparisonState] = useState<{
+    report: DocumentComparisonReport;
+    exportedBytes: Uint8Array;
+  } | null>(null);
   const [leftDrawerOpen, setLeftDrawerOpen] = useState(false);
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
@@ -94,6 +97,7 @@ export function App() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const activeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const workspaceRef = useRef<HTMLElement | null>(null);
   const findCursorRef = useRef<number>(0);
@@ -211,7 +215,7 @@ export function App() {
         setShowExport(false);
         setShowSignature(false);
         setShowMergeSplit(false);
-        setComparisonReport(null);
+        setComparisonState(null);
         setMobileToolsOpen(false);
         setLeftDrawerOpen(false);
         setRightDrawerOpen(false);
@@ -374,7 +378,7 @@ export function App() {
       showToast('Generating comparison & integrity report...');
       const { bytes: exportedBytes } = await buildExportResult();
       const report = await comparePdfDocuments(state.originalBytes, exportedBytes);
-      setComparisonReport(report);
+      setComparisonState({ report, exportedBytes });
     } catch (err) {
       showToast(`Comparison failed: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -450,6 +454,34 @@ export function App() {
         onChange={async (e) => {
           const f = e.target.files?.[0];
           if (f) await handleOpenFile(f);
+          e.target.value = '';
+        }}
+      />
+
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/png,image/jpeg,.png,.jpg,.jpeg"
+        capture="environment"
+        multiple
+        style={{ display: 'none' }}
+        onChange={async (e) => {
+          const files = Array.from(e.target.files ?? []);
+          if (files.length === 0) return;
+          try {
+            const imgs = await Promise.all(
+              files.map(async (f) => ({
+                bytes: new Uint8Array(await f.arrayBuffer()),
+                mimeType: (f.type === 'image/png' ? 'image/png' : 'image/jpeg') as
+                  | 'image/png'
+                  | 'image/jpeg',
+              })),
+            );
+            const pdfBytes = await createPdfFromImages(imgs);
+            await loadPdfFromBytes(pdfBytes, `Scan-${new Date().toISOString().slice(0, 10)}.pdf`);
+          } catch (err) {
+            showToast(`Scan to PDF failed: ${err instanceof Error ? err.message : String(err)}`);
+          }
           e.target.value = '';
         }}
       />
@@ -709,6 +741,14 @@ export function App() {
                 <button
                   className="tb-btn secondary"
                   style={{ height: 40, padding: '0 16px', fontSize: 14 }}
+                  onClick={() => cameraInputRef.current?.click()}
+                >
+                  <Camera size={16} strokeWidth={1.75} />
+                  <span>Scan to PDF</span>
+                </button>
+                <button
+                  className="tb-btn secondary"
+                  style={{ height: 40, padding: '0 16px', fontSize: 14 }}
                   onClick={async () => {
                     const bytes = await createSamplePdfBytes();
                     await loadPdfFromBytes(bytes, 'Sample-Proposal.pdf');
@@ -858,6 +898,7 @@ export function App() {
               onClose={() => setMobileToolsOpen(false)}
               onSelectTool={(tool) => dispatch({ type: 'SET_TOOL', tool })}
               onTriggerImageUpload={() => imageInputRef.current?.click()}
+              onTriggerCameraScan={() => cameraInputRef.current?.click()}
               onOpenSignature={() => setShowSignature(true)}
               onRunOcr={handleRunOcr}
               onToggleFind={() => setShowFind((v) => !v)}
@@ -943,10 +984,12 @@ export function App() {
         />
       )}
 
-      {comparisonReport && (
+      {comparisonState && state.originalBytes && (
         <ComparisonModal
-          report={comparisonReport}
-          onClose={() => setComparisonReport(null)}
+          report={comparisonState.report}
+          originalBytes={state.originalBytes}
+          exportedBytes={comparisonState.exportedBytes}
+          onClose={() => setComparisonState(null)}
           onDownloadText={(content, filename, mime) => {
             const blob = new Blob([content], { type: mime });
             const url = URL.createObjectURL(blob);

@@ -5,6 +5,7 @@ import {
   type DocumentComparisonReport,
 } from '../pdf/comparisonEngine';
 import { extractPdfPages, mergePdfDocuments } from '../pdf/pdfEngine';
+import { loadPdfJsDocument } from '../pdf/pdfRenderer';
 import type { FontSubstitutionNotice, PdfMetadata } from '../pdf/types';
 
 /* 1. Find & Replace Bar */
@@ -567,16 +568,116 @@ export function ExportModal({
 /* 6. Document Comparison & Integrity Report Modal */
 interface ComparisonModalProps {
   report: DocumentComparisonReport;
+  originalBytes: Uint8Array;
+  exportedBytes: Uint8Array;
   onClose: () => void;
   onDownloadText: (content: string, filename: string, mime: string) => void;
 }
 
-export function ComparisonModal({ report, onClose, onDownloadText }: ComparisonModalProps) {
-  const [tab, setTab] = useState<'overview' | 'metadata' | 'pages'>('overview');
+export function ComparisonModal({
+  report,
+  originalBytes,
+  exportedBytes,
+  onClose,
+  onDownloadText,
+}: ComparisonModalProps) {
+  const [tab, setTab] = useState<'overview' | 'visual' | 'metadata' | 'pages'>('overview');
+  const [diffPage, setDiffPage] = useState(0);
+  const [diffResult, setDiffResult] = useState<{
+    pageIndex: number;
+    origUrl: string;
+    expUrl: string;
+    diffUrl: string;
+    changedPct: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (tab !== 'visual') return;
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const [{ doc: origDoc }, { doc: expDoc }] = await Promise.all([
+          loadPdfJsDocument(originalBytes),
+          loadPdfJsDocument(exportedBytes),
+        ]);
+        const pNum = Math.min(diffPage + 1, Math.min(origDoc.numPages, expDoc.numPages));
+        const [origPage, expPage] = await Promise.all([
+          origDoc.getPage(pNum),
+          expDoc.getPage(pNum),
+        ]);
+
+        const baseVp = origPage.getViewport({ scale: 1 });
+        const scale = Math.min(1.0, 420 / baseVp.width);
+        const vpOrig = origPage.getViewport({ scale });
+        const vpExp = expPage.getViewport({ scale });
+
+        const w = Math.max(1, Math.floor(vpOrig.width));
+        const h = Math.max(1, Math.floor(vpOrig.height));
+
+        const cOrig = document.createElement('canvas');
+        const cExp = document.createElement('canvas');
+        const cDiff = document.createElement('canvas');
+        cOrig.width = cExp.width = cDiff.width = w;
+        cOrig.height = cExp.height = cDiff.height = h;
+
+        const ctxOrig = cOrig.getContext('2d')!;
+        const ctxExp = cExp.getContext('2d')!;
+        const ctxDiff = cDiff.getContext('2d')!;
+
+        await Promise.all([
+          origPage.render({ canvasContext: ctxOrig, canvas: cOrig, viewport: vpOrig }).promise,
+          expPage.render({ canvasContext: ctxExp, canvas: cExp, viewport: vpExp }).promise,
+        ]);
+
+        const d1 = ctxOrig.getImageData(0, 0, w, h).data;
+        const d2 = ctxExp.getImageData(0, 0, w, h).data;
+        const outImg = ctxDiff.createImageData(w, h);
+        let changed = 0;
+
+        for (let i = 0; i < d1.length; i += 4) {
+          const delta =
+            Math.abs(d1[i] - d2[i]) +
+            Math.abs(d1[i + 1] - d2[i + 1]) +
+            Math.abs(d1[i + 2] - d2[i + 2]);
+          if (delta > 36) {
+            changed++;
+            outImg.data[i] = 220;
+            outImg.data[i + 1] = 38;
+            outImg.data[i + 2] = 38;
+            outImg.data[i + 3] = 255;
+          } else {
+            const lum = Math.round((d1[i] + d1[i + 1] + d1[i + 2]) / 3);
+            outImg.data[i] = outImg.data[i + 1] = outImg.data[i + 2] = Math.min(255, lum + 55);
+            outImg.data[i + 3] = 255;
+          }
+        }
+        ctxDiff.putImageData(outImg, 0, 0);
+
+        if (!cancelled) {
+          setDiffResult({
+            pageIndex: diffPage,
+            origUrl: cOrig.toDataURL('image/png'),
+            expUrl: cExp.toDataURL('image/png'),
+            diffUrl: cDiff.toDataURL('image/png'),
+            changedPct: ((changed / (w * h)) * 100).toFixed(2),
+          });
+        }
+        origDoc.cleanup().catch(() => {});
+        expDoc.cleanup().catch(() => {});
+      } catch {
+        // ignore visual diff errors
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, diffPage, originalBytes, exportedBytes]);
 
   return (
     <div className="modal-backdrop">
-      <div className="modal-card" style={{ maxWidth: 680 }} role="dialog" aria-modal="true">
+      <div className="modal-card" style={{ maxWidth: 740 }} role="dialog" aria-modal="true">
         <div className="modal-header">
           <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <GitCompare size={16} /> Original vs Edited Document Comparison
@@ -587,18 +688,24 @@ export function ComparisonModal({ report, onClose, onDownloadText }: ComparisonM
         </div>
 
         <div className="modal-body">
-          <div className="seg-control" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
+          <div className="seg-control" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
             <button
               className={`seg-btn ${tab === 'overview' ? 'active' : ''}`}
               onClick={() => setTab('overview')}
             >
-              Overview &amp; Integrity
+              Overview
+            </button>
+            <button
+              className={`seg-btn ${tab === 'visual' ? 'active' : ''}`}
+              onClick={() => setTab('visual')}
+            >
+              Visual Diff
             </button>
             <button
               className={`seg-btn ${tab === 'metadata' ? 'active' : ''}`}
               onClick={() => setTab('metadata')}
             >
-              Metadata Diff
+              Metadata
             </button>
             <button
               className={`seg-btn ${tab === 'pages' ? 'active' : ''}`}
@@ -649,6 +756,67 @@ export function ComparisonModal({ report, onClose, onDownloadText }: ComparisonM
                 </ul>
               </div>
             </>
+          )}
+
+          {tab === 'visual' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <select
+                  className="field-select"
+                  style={{ width: 'auto', minHeight: 32, padding: '4px 8px' }}
+                  value={diffPage}
+                  onChange={(e) => setDiffPage(Number(e.target.value))}
+                >
+                  {report.pageDiffs.map((p) => (
+                    <option key={p.pageIndex} value={p.pageIndex}>
+                      Page {p.pageIndex + 1}
+                    </option>
+                  ))}
+                </select>
+                {diffResult && (
+                  <span className="meta-tag modified">
+                    {diffResult.changedPct}% pixels changed
+                  </span>
+                )}
+              </div>
+
+              {!diffResult || diffResult.pageIndex !== diffPage ? (
+                <div className="info-card">Rendering visual pixel diff...</div>
+              ) : (
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                    gap: 8,
+                  }}
+                >
+                  <div className="info-card" style={{ padding: 6, textAlign: 'center' }}>
+                    <div style={{ fontSize: 11, marginBottom: 4 }}>Original</div>
+                    <img
+                      src={diffResult.origUrl}
+                      alt="Original page"
+                      style={{ width: '100%', borderRadius: 4, border: '1px solid var(--hairline)' }}
+                    />
+                  </div>
+                  <div className="info-card" style={{ padding: 6, textAlign: 'center' }}>
+                    <div style={{ fontSize: 11, marginBottom: 4 }}>Exported</div>
+                    <img
+                      src={diffResult.expUrl}
+                      alt="Exported page"
+                      style={{ width: '100%', borderRadius: 4, border: '1px solid var(--hairline)' }}
+                    />
+                  </div>
+                  <div className="info-card" style={{ padding: 6, textAlign: 'center' }}>
+                    <div style={{ fontSize: 11, marginBottom: 4 }}>Changed Pixels (Red)</div>
+                    <img
+                      src={diffResult.diffUrl}
+                      alt="Pixel diff"
+                      style={{ width: '100%', borderRadius: 4, border: '1px solid var(--hairline)' }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
           )}
 
           {tab === 'metadata' && (

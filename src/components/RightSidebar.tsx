@@ -20,6 +20,12 @@ import { useMemo, useState } from 'react';
 import { detectDateInText } from '../pdf/dateUtils';
 import { chooseSubstituteStandardFont, encodeTextForExistingFont } from '../pdf/fontEncoding';
 import type { ParsedDocumentData } from '../pdf/pdfEngine';
+import {
+  clearLocalProfile,
+  loadLocalProfile,
+  saveLocalProfile,
+  type LocalUserProfile,
+} from '../pdf/profileStore';
 import { extractSmartFields } from '../pdf/smartFields';
 import { DatePickerDropdown } from './DatePickerDropdown';
 import type {
@@ -135,6 +141,8 @@ export function RightSidebar(props: RightSidebarProps) {
   } = props;
 
   const [tab, setTab] = useState<'edit' | 'fields' | 'metadata' | 'integrity'>('edit');
+  const [profile, setProfile] = useState<LocalUserProfile>(() => loadLocalProfile());
+  const [showProfileEditor, setShowProfileEditor] = useState(false);
 
   const smartFields = useMemo(
     () => (parsedDoc ? extractSmartFields(parsedDoc, pageOrder, textPatches) : []),
@@ -212,12 +220,54 @@ export function RightSidebar(props: RightSidebarProps) {
         {renderTabBar()}
         <div className="inspector-body">
           <div className="info-card">
-            <strong>Smart Fields ({smartFields.length})</strong>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong>Smart Fields ({smartFields.length})</strong>
+              <button
+                className="tb-btn"
+                style={{ height: 24, padding: '0 8px', fontSize: 11.5 }}
+                onClick={() => setShowProfileEditor((v) => !v)}
+              >
+                {showProfileEditor ? 'Hide Profile' : 'My Profile'}
+              </button>
+            </div>
             <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
               Auto-detected dates, emails, phone numbers, and amounts. Edit here to update the PDF
               content stream in-place.
             </div>
           </div>
+
+          {showProfileEditor && (
+            <div className="info-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <strong style={{ fontSize: 12 }}>Local Quick-Fill Profile (Browser Only)</strong>
+              <input
+                className="field-input"
+                placeholder="Your Email"
+                value={profile.email}
+                onChange={(e) => {
+                  const next = { ...profile, email: e.target.value };
+                  setProfile(next);
+                  saveLocalProfile(next);
+                }}
+              />
+              <input
+                className="field-input"
+                placeholder="Your Phone"
+                value={profile.phone}
+                onChange={(e) => {
+                  const next = { ...profile, phone: e.target.value };
+                  setProfile(next);
+                  saveLocalProfile(next);
+                }}
+              />
+              <button
+                className="tb-btn danger-outline"
+                style={{ height: 28, fontSize: 11.5 }}
+                onClick={() => setProfile(clearLocalProfile())}
+              >
+                Clear Saved Profile
+              </button>
+            </div>
+          )}
 
           {smartFields.length === 0 ? (
             <div className="info-card" style={{ fontSize: 12 }}>
@@ -263,6 +313,30 @@ export function RightSidebar(props: RightSidebarProps) {
                     onPatchTextRun(field.origPageIndex, field.opIndex, { text: updated });
                   }}
                 />
+                {field.kind === 'email' && profile.email && field.value !== profile.email && (
+                  <button
+                    className="tb-btn secondary"
+                    style={{ height: 26, fontSize: 11.5, marginTop: 4 }}
+                    onClick={() => {
+                      const updated = field.fullRunText.replace(field.value, profile.email);
+                      onPatchTextRun(field.origPageIndex, field.opIndex, { text: updated });
+                    }}
+                  >
+                    Fill my email ({profile.email})
+                  </button>
+                )}
+                {field.kind === 'phone' && profile.phone && field.value !== profile.phone && (
+                  <button
+                    className="tb-btn secondary"
+                    style={{ height: 26, fontSize: 11.5, marginTop: 4 }}
+                    onClick={() => {
+                      const updated = field.fullRunText.replace(field.value, profile.phone);
+                      onPatchTextRun(field.origPageIndex, field.opIndex, { text: updated });
+                    }}
+                  >
+                    Fill my phone ({profile.phone})
+                  </button>
+                )}
                 {field.kind === 'date' && (
                   <div style={{ marginTop: 6 }}>
                     <DatePickerDropdown
@@ -492,12 +566,24 @@ export function RightSidebar(props: RightSidebarProps) {
           : { ok: true, missingChars: [] as string[] };
       const substituteFont = chooseSubstituteStandardFont(run.fontFamily);
 
-      // Text Overflow heuristic: compare character/size ratio against original run width
+      // Smart Table Column Boundary Guard: check nearest text run to the right on same baseline
+      const adjacentCol = pageData.textRuns
+        .filter(
+          (other) =>
+            other.opIndex !== run.opIndex &&
+            Math.abs(other.y - (run.y + dy)) <= Math.max(other.fontSize, currentSize) * 0.4 &&
+            other.x > run.x + dx,
+        )
+        .sort((a, b) => a.x - b.x)[0];
+
       const origLen = Math.max(1, run.originalText.length);
       const estNewWidth =
         run.width * (currentText.length / origLen) * (currentSize / Math.max(1, run.fontSize));
+      const hitsAdjacentCol = Boolean(adjacentCol && run.x + dx + estNewWidth > adjacentCol.x - 4);
       const hasOverflow =
-        estNewWidth > run.width * 1.18 || run.x + dx + estNewWidth > pageData.info.width - 12;
+        hitsAdjacentCol ||
+        estNewWidth > run.width * 1.18 ||
+        run.x + dx + estNewWidth > pageData.info.width - 12;
 
       return (
         <aside className={`right-sidebar ${isOpen ? 'open' : ''}`}>
@@ -537,8 +623,10 @@ export function RightSidebar(props: RightSidebarProps) {
                 <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
                   <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
                   <div>
-                    <strong>Text Overflow Warning:</strong> Edited text is wider than the original
-                    bounding box and may overlap adjacent columns or borders.
+                    <strong>Text Overflow Warning:</strong>{' '}
+                    {hitsAdjacentCol && adjacentCol
+                      ? `Edited text may overlap adjacent column "${adjacentCol.text.slice(0, 24)}".`
+                      : 'Edited text is wider than the original bounding box and may overlap adjacent elements.'}
                   </div>
                 </div>
               </div>

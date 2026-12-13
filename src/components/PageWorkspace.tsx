@@ -261,7 +261,7 @@ export function PageWorkspace(props: PageWorkspaceProps) {
       return;
     }
 
-    if (activeTool === 'highlight' || activeTool === 'rect') {
+    if (activeTool === 'highlight' || activeTool === 'rect' || activeTool === 'redact') {
       setDrawStart({ vx, vy });
       setDrawCurrent({ vx, vy });
       return;
@@ -303,7 +303,7 @@ export function PageWorkspace(props: PageWorkspaceProps) {
       return;
     }
 
-    if (drawStart && (activeTool === 'highlight' || activeTool === 'rect')) {
+    if (drawStart && (activeTool === 'highlight' || activeTool === 'rect' || activeTool === 'redact')) {
       setDrawCurrent({ vx, vy });
     } else if (activeTool === 'ink' && inkPoints.length > 0) {
       const [pdfX, pdfY] = viewport.convertToPdfPoint(vx, vy);
@@ -325,7 +325,11 @@ export function PageWorkspace(props: PageWorkspaceProps) {
 
     if (!viewport) return;
 
-    if (drawStart && drawCurrent && (activeTool === 'highlight' || activeTool === 'rect')) {
+    if (
+      drawStart &&
+      drawCurrent &&
+      (activeTool === 'highlight' || activeTool === 'rect' || activeTool === 'redact')
+    ) {
       const x1 = Math.min(drawStart.vx, drawCurrent.vx);
       const y1 = Math.min(drawStart.vy, drawCurrent.vy);
       const x2 = Math.max(drawStart.vx, drawCurrent.vx);
@@ -345,7 +349,9 @@ export function PageWorkspace(props: PageWorkspaceProps) {
           color:
             activeTool === 'highlight'
               ? { r: 1, g: 0.92, b: 0.23 }
-              : { r: 0.15, g: 0.39, b: 0.92 },
+              : activeTool === 'redact'
+                ? { r: 0, g: 0, b: 0 }
+                : { r: 0.15, g: 0.39, b: 0.92 },
           opacity: activeTool === 'highlight' ? 0.38 : 1,
         });
       }
@@ -803,9 +809,11 @@ export function PageWorkspace(props: PageWorkspaceProps) {
                   background:
                     ann.kind === 'highlight'
                       ? rgbCss(ann.color, ann.opacity)
-                      : ann.kind === 'note'
-                        ? 'rgba(254, 240, 138, 0.92)'
-                        : 'transparent',
+                      : ann.kind === 'redact'
+                        ? '#000000'
+                        : ann.kind === 'note'
+                          ? 'rgba(254, 240, 138, 0.92)'
+                          : 'transparent',
                   border:
                     ann.kind === 'rect'
                       ? `2px solid ${rgbCss(ann.color)}`
@@ -836,7 +844,11 @@ export function PageWorkspace(props: PageWorkspaceProps) {
               width: Math.abs(drawCurrent.vx - drawStart.vx),
               height: Math.abs(drawCurrent.vy - drawStart.vy),
               background:
-                activeTool === 'highlight' ? 'rgba(255, 235, 59, 0.35)' : 'transparent',
+                activeTool === 'highlight'
+                  ? 'rgba(255, 235, 59, 0.35)'
+                  : activeTool === 'redact'
+                    ? 'rgba(0, 0, 0, 0.85)'
+                    : 'transparent',
               border: activeTool === 'rect' ? '2px solid #2563eb' : 'none',
               pointerEvents: 'none',
             }}

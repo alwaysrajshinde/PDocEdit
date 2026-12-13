@@ -86,7 +86,7 @@ export interface PdfAddedImage {
   height: number;
 }
 
-export type AnnotationKind = 'highlight' | 'rect' | 'note' | 'ink' | 'signature';
+export type AnnotationKind = 'highlight' | 'rect' | 'redact' | 'note' | 'ink' | 'signature';
 
 export interface PdfAnnotationItem {
   id: string;

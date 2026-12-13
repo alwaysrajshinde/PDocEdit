@@ -1,0 +1,16 @@
+{
+  "name": "PDocEdit — Local PDF Editor & Inspector",
+  "short_name": "PDocEdit",
+  "description": "Local-first PDF editor, smart field filler, and metadata/integrity inspector.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ebe7df",
+  "theme_color": "#1f1b16",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

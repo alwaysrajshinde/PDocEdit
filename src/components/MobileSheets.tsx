@@ -1,5 +1,7 @@
 import {
+  Camera,
   Check,
+  EyeOff,
   FileText,
   GitCompare,
   Highlighter,
@@ -154,6 +156,7 @@ const TOOL_HINTS: Partial<Record<EditorTool, string>> = {
   addText: 'Tap anywhere on the page to add text',
   highlight: 'Drag across text to highlight',
   rect: 'Drag on the page to draw a rectangle',
+  redact: 'Drag to permanently redact text on export',
   note: 'Tap anywhere to place a sticky note',
   ink: 'Draw directly on the page with your finger',
   signature: 'Tap anywhere to place your signature',
@@ -183,6 +186,7 @@ interface MobileToolsSheetProps {
   onClose: () => void;
   onSelectTool: (tool: EditorTool) => void;
   onTriggerImageUpload: () => void;
+  onTriggerCameraScan: () => void;
   onOpenSignature: () => void;
   onRunOcr: () => void;
   onToggleFind: () => void;
@@ -203,6 +207,7 @@ export function MobileToolsSheet(props: MobileToolsSheetProps) {
     onClose,
     onSelectTool,
     onTriggerImageUpload,
+    onTriggerCameraScan,
     onOpenSignature,
     onRunOcr,
     onToggleFind,
@@ -266,6 +271,16 @@ export function MobileToolsSheet(props: MobileToolsSheetProps) {
               </button>
               <button
                 className="mobile-tool-tile"
+                onClick={() => {
+                  onClose();
+                  onTriggerCameraScan();
+                }}
+              >
+                <Camera size={18} />
+                <span>Scan to PDF</span>
+              </button>
+              <button
+                className="mobile-tool-tile"
                 disabled={isOcrRunning}
                 onClick={() => {
                   onClose();
@@ -294,6 +309,13 @@ export function MobileToolsSheet(props: MobileToolsSheetProps) {
               >
                 <Square size={18} />
                 <span>Rectangle</span>
+              </button>
+              <button
+                className={`mobile-tool-tile ${activeTool === 'redact' ? 'active' : ''}`}
+                onClick={() => pickTool('redact')}
+              >
+                <EyeOff size={18} />
+                <span>Redact</span>
               </button>
               <button
                 className={`mobile-tool-tile ${activeTool === 'note' ? 'active' : ''}`}

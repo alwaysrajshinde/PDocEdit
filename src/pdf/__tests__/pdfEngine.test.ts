@@ -4,6 +4,7 @@ import { comparePdfDocuments, formatComparisonReportMarkdown } from '../comparis
 import { parseToUnicodeCMap } from '../fontEncoding';
 import { inspectPdfMetadataAndStructure, parseXmpPacket } from '../metadataInspector';
 import {
+  createPdfFromImages,
   exportPdfDocument,
   extractPdfPages,
   mergePdfDocuments,
@@ -417,5 +418,53 @@ describe('PDF Content-Stream Engine & Editor', () => {
     expect(scrubbedMeta.standard.creator).toBeUndefined();
     expect(scrubbedMeta.standard.subject).toBeUndefined();
     expect(scrubbedMeta.xmp.present).toBe(false);
+  });
+
+  it('permanently removes underlying text inside redaction boxes and builds PDFs from images', async () => {
+    const doc = await PDFDocument.create();
+    const helv = await doc.embedFont(StandardFonts.Helvetica);
+    const page = doc.addPage([612, 792]);
+    page.drawText('Secret SSN: 123-45-6789', { x: 50, y: 700, size: 12, font: helv });
+    page.drawText('Public Header', { x: 50, y: 750, size: 12, font: helv });
+
+    const bytes = new Uint8Array(await doc.save());
+    const { bytes: redacted } = await exportPdfDocument({
+      originalBytes: bytes,
+      pageOrder: [0],
+      pageRotations: new Map(),
+      textPatches: new Map(),
+      removedImageOps: new Map(),
+      addedTexts: [],
+      addedImages: [],
+      annotations: [
+        {
+          id: 'red-1',
+          pageIndex: 0,
+          kind: 'redact',
+          x: 45,
+          y: 695,
+          width: 180,
+          height: 22,
+          color: { r: 0, g: 0, b: 0 },
+          opacity: 1,
+        },
+      ],
+    });
+
+    const reParsed = await parsePdfDocument(redacted);
+    const texts = reParsed.pages[0].textRuns.map((r) => r.text);
+    expect(texts).not.toContain('Secret SSN: 123-45-6789');
+    expect(texts).toContain('Public Header');
+
+    // Minimal valid 1x1 PNG
+    const tinyPng = Uint8Array.from([
+      137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6,
+      0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 11, 73, 68, 65, 84, 8, 215, 99, 96, 0, 2, 0, 0, 5, 0, 1,
+      226, 38, 5, 155, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ]);
+    const imgPdfBytes = await createPdfFromImages([{ bytes: tinyPng, mimeType: 'image/png' }]);
+    const imgParsed = await parsePdfDocument(imgPdfBytes);
+    expect(imgParsed.pageCount).toBe(1);
+    expect(imgParsed.pages[0].info.imageCount).toBe(1);
   });
 });

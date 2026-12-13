@@ -1,5 +1,6 @@
 import {
   Download,
+  EyeOff,
   FileText,
   FolderOpen,
   GitCompare,
@@ -182,6 +183,14 @@ export function TopToolbar(props: TopToolbarProps) {
             title="Draw Rectangle"
           >
             <Square size={16} strokeWidth={1.75} />
+          </button>
+
+          <button
+            className={`tb-btn ${activeTool === 'redact' ? 'active' : ''}`}
+            onClick={() => onSelectTool('redact')}
+            title="Permanent Redact (removes underlying text on export)"
+          >
+            <EyeOff size={16} strokeWidth={1.75} />
           </button>
 
           <button

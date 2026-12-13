@@ -16,6 +16,7 @@ export type EditorTool =
   | 'image'
   | 'highlight'
   | 'rect'
+  | 'redact'
   | 'note'
   | 'ink'
   | 'signature';
