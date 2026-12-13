@@ -130,12 +130,13 @@ export function App() {
           inspection,
           outline,
         });
-        if (window.innerWidth < 768 && parsedDoc.pages[0]) {
-          const fitZoom = Math.max(
-            0.35,
-            Math.min(1.0, (window.innerWidth - 28) / parsedDoc.pages[0].info.width),
-          );
-          dispatch({ type: 'SET_ZOOM', zoom: fitZoom });
+        if (parsedDoc.pages[0]) {
+          const w = window.innerWidth;
+          const sidebarW = w >= 1024 ? 240 + 296 : 0;
+          const availW = Math.max(260, w - sidebarW - 44);
+          const pageW = parsedDoc.pages[0].info.width;
+          const targetZoom = pageW * 1.15 > availW ? Math.max(0.35, availW / pageW) : 1.15;
+          dispatch({ type: 'SET_ZOOM', zoom: targetZoom });
         }
         setPendingPwFile(null);
         showToast(`Loaded "${fileName}" (${parsedDoc.pageCount} pages)`);
