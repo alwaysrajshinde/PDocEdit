@@ -1,5 +1,5 @@
-const CACHE_NAME = 'pdocedit-shell-v1';
-const SHELL_URLS = ['/', '/index.html', '/favicon.svg', '/manifest.webmanifest'];
+const CACHE_NAME = 'pdocedit-shell-v2';
+const SHELL_URLS = ['/', '/index.html', '/favicon.svg?v=2', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
