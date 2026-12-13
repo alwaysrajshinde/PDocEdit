@@ -108,6 +108,13 @@ export function TopToolbar(props: TopToolbarProps) {
             <FileText size={15} strokeWidth={1.75} />
           </div>
           <span className="desktop-only">PDocEdit</span>
+          <span
+            className="meta-tag desktop-only"
+            style={{ fontSize: 10.5, padding: '1px 6px' }}
+            title={`Build ${__BUILD_TIME__} UTC`}
+          >
+            v{__APP_VERSION__}
+          </span>
         </div>
 
         <div className="toolbar-divider desktop-only" />

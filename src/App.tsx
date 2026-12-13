@@ -671,6 +671,9 @@ export function App() {
                   Local browser memory only
                 </span>
                 <span className="start-meta-item">Drop a file anywhere to open</span>
+                <span className="start-meta-item mono" title={`Build ${__BUILD_TIME__} UTC`}>
+                  v{__APP_VERSION__} ({__BUILD_TIME__})
+                </span>
               </div>
             </div>
           </main>
