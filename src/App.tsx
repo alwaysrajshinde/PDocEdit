@@ -15,6 +15,7 @@ import {
   MergeSplitModal,
   PasswordModal,
   SignatureModal,
+  type FindStatus,
 } from './components/Modals';
 import { PageWorkspace } from './components/PageWorkspace';
 import { RightSidebar } from './components/RightSidebar';
@@ -32,7 +33,7 @@ import {
   type PdfJsDocument,
 } from './pdf/pdfRenderer';
 import { createSamplePdfBytes } from './pdf/samplePdf';
-import { editorReducer, initialEditorState } from './state/editorReducer';
+import { editorReducer, initialEditorState, type SelectedItem } from './state/editorReducer';
 
 function triggerDownload(bytes: Uint8Array, filename: string) {
   const blob = new Blob([bytes.slice().buffer], { type: 'application/pdf' });
@@ -100,7 +101,8 @@ export function App() {
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const activeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const workspaceRef = useRef<HTMLElement | null>(null);
-  const findCursorRef = useRef<number>(0);
+  const findCursorRef = useRef<number>(-1);
+  const lastFindQueryRef = useRef<{ find: string; matchCase: boolean } | null>(null);
 
   const handleCanvasRefOut = useCallback((c: HTMLCanvasElement | null) => {
     activeCanvasRef.current = c;
@@ -277,10 +279,17 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [state.parsedDoc, state.zoom, state.selectedItem]);
 
-  const handleFindNext = (find: string, matchCase: boolean): number => {
-    if (!state.parsedDoc || !find) return 0;
+  type FindTargetItem =
+    | { kind: 'textRun'; origPageIndex: number; opIndex: number }
+    | { kind: 'addedText'; id: string };
+
+  const collectFindMatches = (
+    find: string,
+    matchCase: boolean
+  ): Array<{ displayPage: number; item: FindTargetItem; text: string }> => {
+    if (!state.parsedDoc || !find) return [];
     const needle = matchCase ? find : find.toLowerCase();
-    const matches: Array<{ displayPage: number; origPage: number; opIndex: number }> = [];
+    const matches: Array<{ displayPage: number; item: FindTargetItem; text: string }> = [];
 
     state.pageOrder.forEach((origIdx, displayIdx) => {
       const page = state.parsedDoc!.pages[origIdx];
@@ -291,21 +300,149 @@ export function App() {
         const txt = patch?.text ?? run.text;
         const hay = matchCase ? txt : txt.toLowerCase();
         if (hay.includes(needle)) {
-          matches.push({ displayPage: displayIdx, origPage: origIdx, opIndex: run.opIndex });
+          matches.push({
+            displayPage: displayIdx,
+            item: { kind: 'textRun', origPageIndex: origIdx, opIndex: run.opIndex },
+            text: txt,
+          });
+        }
+      }
+      for (const added of state.addedTexts) {
+        if (added.pageIndex !== origIdx) continue;
+        const hay = matchCase ? added.text : added.text.toLowerCase();
+        if (hay.includes(needle)) {
+          matches.push({
+            displayPage: displayIdx,
+            item: { kind: 'addedText', id: added.id },
+            text: added.text,
+          });
         }
       }
     });
 
-    if (matches.length === 0) return 0;
-    const idx = findCursorRef.current % matches.length;
-    findCursorRef.current = idx + 1;
-    const m = matches[idx];
-    dispatch({ type: 'SET_CURRENT_PAGE', page: m.displayPage });
+    return matches;
+  };
+
+  const focusFindMatch = (match: { displayPage: number; item: SelectedItem }) => {
+    if (state.activeTool !== 'select') {
+      dispatch({ type: 'SET_TOOL', tool: 'select' });
+    }
+    dispatch({ type: 'SET_CURRENT_PAGE', page: match.displayPage });
+    dispatch({ type: 'SELECT_ITEM', item: match.item });
+  };
+
+  const handleFind = (find: string, matchCase: boolean, direction: 1 | -1): FindStatus => {
+    if (
+      !lastFindQueryRef.current ||
+      lastFindQueryRef.current.find !== find ||
+      lastFindQueryRef.current.matchCase !== matchCase
+    ) {
+      findCursorRef.current = -1;
+      lastFindQueryRef.current = { find, matchCase };
+    }
+
+    const matches = collectFindMatches(find, matchCase);
+    if (matches.length === 0) {
+      findCursorRef.current = -1;
+      return { total: 0, current: 0 };
+    }
+
+    const nextIdx =
+      direction === 1
+        ? (findCursorRef.current + 1) % matches.length
+        : findCursorRef.current <= 0
+          ? matches.length - 1
+          : findCursorRef.current - 1;
+    findCursorRef.current = nextIdx;
+    focusFindMatch(matches[nextIdx]);
+    return { total: matches.length, current: nextIdx + 1 };
+  };
+
+  const handleReplaceCurrent = (
+    find: string,
+    replace: string,
+    matchCase: boolean
+  ): FindStatus => {
+    const matches = collectFindMatches(find, matchCase);
+    if (matches.length === 0) {
+      findCursorRef.current = -1;
+      return { total: 0, current: 0 };
+    }
+
+    const selectedIdx = state.selectedItem
+      ? matches.findIndex((m) => {
+          if (m.item.kind === 'textRun' && state.selectedItem?.kind === 'textRun') {
+            return (
+              m.item.origPageIndex === state.selectedItem.origPageIndex &&
+              m.item.opIndex === state.selectedItem.opIndex
+            );
+          }
+          if (m.item.kind === 'addedText' && state.selectedItem?.kind === 'addedText') {
+            return m.item.id === state.selectedItem.id;
+          }
+          return false;
+        })
+      : -1;
+
+    const targetIdx =
+      selectedIdx >= 0
+        ? selectedIdx
+        : findCursorRef.current >= 0 && findCursorRef.current < matches.length
+          ? findCursorRef.current
+          : 0;
+
+    const targetMatch = matches[targetIdx];
     dispatch({
-      type: 'SELECT_ITEM',
-      item: { kind: 'textRun', origPageIndex: m.origPage, opIndex: m.opIndex },
+      type: 'REPLACE_ONE_TEXT',
+      target: targetMatch.item,
+      find,
+      replace,
+      matchCase,
     });
-    return matches.length;
+
+    const escaped = find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const singleRegex = new RegExp(escaped, matchCase ? '' : 'i');
+    const updatedText = targetMatch.text.replace(singleRegex, () => replace);
+    const stillMatches = singleRegex.test(updatedText);
+
+    if (stillMatches) {
+      findCursorRef.current = targetIdx;
+      focusFindMatch(targetMatch);
+      return { total: matches.length, current: targetIdx + 1 };
+    }
+
+    const remainingTotal = matches.length - 1;
+    if (remainingTotal === 0) {
+      findCursorRef.current = -1;
+      return { total: 0, current: 0 };
+    }
+
+    const nextOldIdx = (targetIdx + 1) % matches.length;
+    const nextNewIdx = targetIdx % remainingTotal;
+    findCursorRef.current = nextNewIdx;
+    focusFindMatch(matches[nextOldIdx]);
+    return { total: remainingTotal, current: nextNewIdx + 1 };
+  };
+
+  const handleReplaceAll = (find: string, replace: string, matchCase: boolean): number => {
+    const matches = collectFindMatches(find, matchCase);
+    if (matches.length === 0) {
+      showToast(`No matches found for "${find}"`);
+      return 0;
+    }
+    const escaped = find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const globalRegex = new RegExp(escaped, matchCase ? 'g' : 'gi');
+    let totalOccurrences = 0;
+    for (const m of matches) {
+      const found = m.text.match(globalRegex);
+      if (found) totalOccurrences += found.length;
+    }
+    dispatch({ type: 'REPLACE_ALL_TEXT', find, replace, matchCase });
+    findCursorRef.current = -1;
+    showToast(
+      `Replaced ${totalOccurrences} occurrence${totalOccurrences === 1 ? '' : 's'} of "${find}"`
+    );
+    return totalOccurrences;
   };
 
   const handleRunOcr = async () => {
@@ -930,11 +1067,9 @@ export function App() {
       {showFind && (
         <FindReplaceBar
           onClose={() => setShowFind(false)}
-          onFindNext={handleFindNext}
-          onReplaceAll={(find, replace, matchCase) => {
-            dispatch({ type: 'REPLACE_ALL_TEXT', find, replace, matchCase });
-            showToast(`Replaced all occurrences of "${find}"`);
-          }}
+          onFind={handleFind}
+          onReplaceCurrent={handleReplaceCurrent}
+          onReplaceAll={handleReplaceAll}
         />
       )}
 

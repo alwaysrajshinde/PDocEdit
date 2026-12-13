@@ -9,23 +9,62 @@ import { loadPdfJsDocument } from '../pdf/pdfRenderer';
 import type { FontSubstitutionNotice, PdfMetadata } from '../pdf/types';
 
 /* 1. Find & Replace Bar */
-interface FindReplaceBarProps {
-  onClose: () => void;
-  onReplaceAll: (find: string, replace: string, matchCase: boolean) => void;
-  onFindNext: (find: string, matchCase: boolean) => number;
+export interface FindStatus {
+  total: number;
+  current: number;
+  replaced?: number;
 }
 
-export function FindReplaceBar({ onClose, onReplaceAll, onFindNext }: FindReplaceBarProps) {
+interface FindReplaceBarProps {
+  onClose: () => void;
+  onFind: (find: string, matchCase: boolean, direction: 1 | -1) => FindStatus;
+  onReplaceCurrent: (find: string, replace: string, matchCase: boolean) => FindStatus;
+  onReplaceAll: (find: string, replace: string, matchCase: boolean) => number;
+}
+
+export function FindReplaceBar({
+  onClose,
+  onFind,
+  onReplaceCurrent,
+  onReplaceAll,
+}: FindReplaceBarProps) {
   const [findText, setFindText] = useState('');
   const [replaceText, setReplaceText] = useState('');
   const [matchCase, setMatchCase] = useState(false);
-  const [matchCount, setMatchCount] = useState<number | null>(null);
+  const [status, setStatus] = useState<FindStatus | null>(null);
+
+  const runFind = (direction: 1 | -1) => {
+    if (!findText) return;
+    setStatus(onFind(findText, matchCase, direction));
+  };
+
+  const runReplaceOne = () => {
+    if (!findText) return;
+    setStatus(onReplaceCurrent(findText, replaceText, matchCase));
+  };
+
+  const runReplaceAll = () => {
+    if (!findText) return;
+    const replaced = onReplaceAll(findText, replaceText, matchCase);
+    setStatus({ total: 0, current: 0, replaced });
+  };
+
+  const statusText = (() => {
+    if (!status) return null;
+    if (status.replaced !== undefined) {
+      return status.replaced === 0
+        ? 'No matches'
+        : `Replaced ${status.replaced}`;
+    }
+    if (status.total === 0) return 'No matches';
+    return `${status.current} of ${status.total}`;
+  })();
 
   return (
     <div className="find-bar">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <strong style={{ fontSize: 12.5 }}>Find &amp; Replace</strong>
-        <button className="icon-mini-btn" onClick={onClose}>
+        <button className="icon-mini-btn" onClick={onClose} aria-label="Close Find & Replace">
           <X size={14} />
         </button>
       </div>
@@ -33,7 +72,19 @@ export function FindReplaceBar({ onClose, onReplaceAll, onFindNext }: FindReplac
         className="field-input"
         placeholder="Find text..."
         value={findText}
-        onChange={(e) => setFindText(e.target.value)}
+        onChange={(e) => {
+          setFindText(e.target.value);
+          setStatus(null);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            runFind(e.shiftKey ? -1 : 1);
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            onClose();
+          }
+        }}
         autoFocus
       />
       <input
@@ -41,35 +92,61 @@ export function FindReplaceBar({ onClose, onReplaceAll, onFindNext }: FindReplac
         placeholder="Replace with..."
         value={replaceText}
         onChange={(e) => setReplaceText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            runReplaceOne();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            onClose();
+          }
+        }}
       />
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
           <input
             type="checkbox"
             checked={matchCase}
-            onChange={(e) => setMatchCase(e.target.checked)}
+            onChange={(e) => {
+              setMatchCase(e.target.checked);
+              setStatus(null);
+            }}
           />
           Match case
         </label>
-        {matchCount !== null && (
-          <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{matchCount} matches</span>
+        {statusText !== null && (
+          <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{statusText}</span>
         )}
       </div>
-      <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+      <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
         <button
           className="tb-btn"
           disabled={!findText}
-          onClick={() => setMatchCount(onFindNext(findText, matchCase))}
+          onClick={() => runFind(-1)}
+          title="Previous match (Shift+Enter)"
+        >
+          Prev
+        </button>
+        <button
+          className="tb-btn"
+          disabled={!findText}
+          onClick={() => runFind(1)}
+          title="Next match (Enter)"
         >
           Find Next
         </button>
         <button
+          className="tb-btn"
+          disabled={!findText}
+          onClick={runReplaceOne}
+          title="Replace selected match and jump to next"
+        >
+          Replace
+        </button>
+        <button
           className="tb-btn primary"
           disabled={!findText}
-          onClick={() => {
-            onReplaceAll(findText, replaceText, matchCase);
-            setMatchCount(0);
-          }}
+          onClick={runReplaceAll}
         >
           Replace All
         </button>

@@ -149,6 +149,15 @@ export type EditorAction =
   | { type: 'DELETE_PAGE'; pageIndex: number }
   | { type: 'REORDER_PAGES'; fromIndex: number; toIndex: number }
   | { type: 'REPLACE_ALL_TEXT'; find: string; replace: string; matchCase: boolean }
+  | {
+      type: 'REPLACE_ONE_TEXT';
+      target:
+        | { kind: 'textRun'; origPageIndex: number; opIndex: number }
+        | { kind: 'addedText'; id: string };
+      find: string;
+      replace: string;
+      matchCase: boolean;
+    }
   | { type: 'SET_SUBSTITUTIONS'; notices: FontSubstitutionNotice[] }
   | { type: 'MARK_SAVED' }
   | { type: 'UNDO' }
@@ -455,13 +464,56 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
       };
     }
 
+    case 'REPLACE_ONE_TEXT': {
+      if (!state.parsedDoc || !action.find) return state;
+      const escaped = action.find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(escaped, action.matchCase ? '' : 'i');
+
+      if (action.target.kind === 'textRun') {
+        const { origPageIndex, opIndex } = action.target;
+        const page = state.parsedDoc.pages[origPageIndex];
+        const run = page?.textRuns.find((r) => r.opIndex === opIndex);
+        if (!run) return state;
+        const existingPatch = state.textPatches[origPageIndex]?.[opIndex];
+        if (existingPatch?.deleted) return state;
+        const currentText = existingPatch?.text ?? run.text;
+        if (!regex.test(currentText)) return state;
+
+        const history = pushHistory(state);
+        const nextPatches = structuredClone(state.textPatches);
+        if (!nextPatches[origPageIndex]) nextPatches[origPageIndex] = {};
+        nextPatches[origPageIndex][opIndex] = {
+          ...(existingPatch ?? {}),
+          text: currentText.replace(regex, () => action.replace),
+        };
+        return {
+          ...state,
+          ...history,
+          textPatches: nextPatches,
+        };
+      }
+
+      const targetId = action.target.id;
+      const targetAdded = state.addedTexts.find((t) => t.id === targetId);
+      if (!targetAdded || !regex.test(targetAdded.text)) return state;
+
+      const history = pushHistory(state);
+      return {
+        ...state,
+        ...history,
+        addedTexts: state.addedTexts.map((t) =>
+          t.id === targetId ? { ...t, text: t.text.replace(regex, () => action.replace) } : t
+        ),
+      };
+    }
+
     case 'REPLACE_ALL_TEXT': {
       if (!state.parsedDoc || !action.find) return state;
-      const history = pushHistory(state);
-      const nextPatches = structuredClone(state.textPatches);
       const flags = action.matchCase ? 'g' : 'gi';
       const escaped = action.find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const regex = new RegExp(escaped, flags);
+      const nextPatches = structuredClone(state.textPatches);
+      let replacedCount = 0;
 
       for (const origIdx of state.pageOrder) {
         const page = state.parsedDoc.pages[origIdx];
@@ -470,9 +522,13 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
           const existingPatch = nextPatches[origIdx]?.[run.opIndex];
           if (existingPatch?.deleted) continue;
           const currentText = existingPatch?.text ?? run.text;
-          if (regex.test(currentText)) {
-            regex.lastIndex = 0;
-            const replaced = currentText.replace(regex, action.replace);
+          let matched = 0;
+          const replaced = currentText.replace(regex, () => {
+            matched += 1;
+            return action.replace;
+          });
+          if (matched > 0) {
+            replacedCount += matched;
             if (!nextPatches[origIdx]) nextPatches[origIdx] = {};
             nextPatches[origIdx][run.opIndex] = {
               ...(existingPatch ?? {}),
@@ -482,12 +538,22 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
         }
       }
 
+      const activePages = new Set(state.pageOrder);
       const nextAdded = state.addedTexts.map((t) => {
-        if (!regex.test(t.text)) return t;
-        regex.lastIndex = 0;
-        return { ...t, text: t.text.replace(regex, action.replace) };
+        if (!activePages.has(t.pageIndex)) return t;
+        let matched = 0;
+        const replaced = t.text.replace(regex, () => {
+          matched += 1;
+          return action.replace;
+        });
+        if (matched === 0) return t;
+        replacedCount += matched;
+        return { ...t, text: replaced };
       });
 
+      if (replacedCount === 0) return state;
+
+      const history = pushHistory(state);
       return {
         ...state,
         ...history,

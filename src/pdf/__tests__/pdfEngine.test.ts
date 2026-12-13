@@ -513,4 +513,93 @@ describe('PDF Content-Stream Engine & Editor', () => {
     expect(reParsed.pages[0].textRuns[1].fontSize).toBeCloseTo(12, 1);
     expect(reParsed.pages[0].textRuns[1].color.r).toBeCloseTo(0, 1);
   });
+
+  it('handles REPLACE_ONE_TEXT and REPLACE_ALL_TEXT across textRuns and addedTexts safely', async () => {
+    const doc = await PDFDocument.create();
+    const helv = await doc.embedFont(StandardFonts.Helvetica);
+    const p1 = doc.addPage([612, 792]);
+    p1.drawText('Total: $12,500.00 due', { x: 50, y: 700, size: 12, font: helv });
+    p1.drawText('total: $12,500.00 net', { x: 50, y: 680, size: 12, font: helv });
+
+    const bytes = new Uint8Array(await doc.save());
+    const parsed = await parsePdfDocument(bytes);
+    const inspection = await inspectPdfMetadataAndStructure(bytes);
+
+    let state = editorReducer(initialEditorState, {
+      type: 'LOAD_DOCUMENT',
+      fileName: 'replace-test.pdf',
+      bytes,
+      parsedDoc: parsed,
+      inspection,
+      outline: [],
+    });
+
+    state = editorReducer(state, {
+      type: 'ADD_TEXT',
+      item: {
+        id: 'added-1',
+        pageIndex: 0,
+        text: 'Added $12,500.00 note',
+        x: 50,
+        y: 640,
+        fontSize: 12,
+        fontFamily: 'Helvetica',
+        color: { r: 0, g: 0, b: 0 },
+        alignment: 'left',
+        width: 200,
+      },
+    });
+    const undoBeforeNoOp = state.undoStack.length;
+
+    // No-match REPLACE_ALL_TEXT must not push undo history
+    state = editorReducer(state, {
+      type: 'REPLACE_ALL_TEXT',
+      find: 'NonExistentToken',
+      replace: 'X',
+      matchCase: false,
+    });
+    expect(state.undoStack.length).toBe(undoBeforeNoOp);
+
+    // Single replacement on first run only
+    state = editorReducer(state, {
+      type: 'REPLACE_ONE_TEXT',
+      target: {
+        kind: 'textRun',
+        origPageIndex: 0,
+        opIndex: parsed.pages[0].textRuns[0].opIndex,
+      },
+      find: 'Total',
+      replace: 'Amount',
+      matchCase: true,
+    });
+    expect(state.textPatches[0]?.[parsed.pages[0].textRuns[0].opIndex]?.text).toBe(
+      'Amount: $12,500.00 due',
+    );
+    expect(state.textPatches[0]?.[parsed.pages[0].textRuns[1].opIndex]).toBeUndefined();
+
+    // Replace all with literal '$' in both search and replacement across runs + addedTexts
+    state = editorReducer(state, {
+      type: 'REPLACE_ALL_TEXT',
+      find: '$12,500.00',
+      replace: '$99,999.00',
+      matchCase: false,
+    });
+    expect(state.textPatches[0]?.[parsed.pages[0].textRuns[0].opIndex]?.text).toBe(
+      'Amount: $99,999.00 due',
+    );
+    expect(state.textPatches[0]?.[parsed.pages[0].textRuns[1].opIndex]?.text).toBe(
+      'total: $99,999.00 net',
+    );
+    expect(state.addedTexts[0].text).toBe('Added $99,999.00 note');
+
+    // Single replacement on addedText
+    state = editorReducer(state, {
+      type: 'REPLACE_ONE_TEXT',
+      target: { kind: 'addedText', id: 'added-1' },
+      find: 'note',
+      replace: 'entry',
+      matchCase: true,
+    });
+    expect(state.addedTexts[0].text).toBe('Added $99,999.00 entry');
+  });
 });
