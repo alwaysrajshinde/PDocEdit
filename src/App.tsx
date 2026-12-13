@@ -98,6 +98,10 @@ export function App() {
   const workspaceRef = useRef<HTMLElement | null>(null);
   const findCursorRef = useRef<number>(0);
 
+  const handleCanvasRefOut = useCallback((c: HTMLCanvasElement | null) => {
+    activeCanvasRef.current = c;
+  }, []);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3800);
@@ -564,9 +568,7 @@ export function App() {
                       zoom: Math.abs(state.zoom - fitZ) < 0.1 ? Math.min(1.6, fitZ * 1.65) : fitZ,
                     });
                   }}
-                  canvasRefOut={(c) => {
-                    activeCanvasRef.current = c;
-                  }}
+                  canvasRefOut={handleCanvasRefOut}
                   onSelectItem={(item) => dispatch({ type: 'SELECT_ITEM', item })}
                   onPatchTextRun={(origPageIndex, opIndex, patch) =>
                     dispatch({ type: 'PATCH_TEXT_RUN', origPageIndex, opIndex, patch })

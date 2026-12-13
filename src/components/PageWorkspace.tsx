@@ -148,8 +148,11 @@ export function PageWorkspace(props: PageWorkspaceProps) {
   >(null);
 
   useEffect(() => {
+    canvasRefOut(canvasRef.current);
+  }, [canvasRefOut]);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
-    canvasRefOut(canvas);
     if (!canvas) return;
     let cancelled = false;
 
@@ -179,7 +182,7 @@ export function PageWorkspace(props: PageWorkspaceProps) {
     return () => {
       cancelled = true;
     };
-  }, [pdfJsDoc, origPageIndex, zoom, rotation, canvasRefOut, pageData.textRuns]);
+  }, [pdfJsDoc, origPageIndex, zoom, rotation, pageData.textRuns]);
 
   const getLocalCoords = (e: PointerEvent) => {
     const rect = layerRef.current?.getBoundingClientRect();
@@ -278,7 +281,7 @@ export function PageWorkspace(props: PageWorkspaceProps) {
       const deltaX = pdfX - dragState.startPdfX;
       const deltaY = pdfY - dragState.startPdfY;
       if (dragState.kind === 'textRun') {
-        if (dragState.hasMoved || Math.hypot(deltaX, deltaY) > 2) {
+        if (dragState.hasMoved || Math.hypot(deltaX, deltaY) > 6) {
           setDragState({
             ...dragState,
             curDx: Number((dragState.origDx + deltaX).toFixed(1)),
@@ -604,11 +607,13 @@ export function PageWorkspace(props: PageWorkspaceProps) {
                     onPointerDown={(e) => {
                       if (activeTool !== 'select' || !viewport) return;
                       e.stopPropagation();
+                      const wasSelected = isSelected;
                       onSelectItem({
                         kind: 'textRun',
                         origPageIndex,
                         opIndex: run.opIndex,
                       });
+                      if (!wasSelected) return;
                       const { vx: lvx, vy: lvy } = getLocalCoords(e);
                       const [px, py] = viewport.convertToPdfPoint(lvx, lvy);
                       setDragState({

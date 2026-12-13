@@ -477,6 +477,14 @@ code,
   transition: border-color 0.1s ease, background-color 0.1s ease;
 }
 
+@media (max-width: 1023px) {
+  .text-run-box::after {
+    content: '';
+    position: absolute;
+    inset: -7px -3px;
+  }
+}
+
 .text-run-box:hover {
   border-color: rgba(29, 78, 216, 0.45);
   background: rgba(29, 78, 216, 0.05);
