@@ -1,23 +1,13 @@
-import {
-  FileUp,
-  GitCompare,
-  Highlighter,
-  ImagePlus,
-  Layers,
-  MousePointer2,
-  PenTool,
-  RotateCw,
-  ScanText,
-  Search,
-  ShieldCheck,
-  Signature,
-  Square,
-  StickyNote,
-  Type,
-} from 'lucide-react';
+import { FileUp, ShieldCheck } from 'lucide-react';
 import { useCallback, useEffect, useReducer, useRef, useState, type DragEvent } from 'react';
 import { BottomToolbar } from './components/BottomToolbar';
 import { LeftSidebar } from './components/LeftSidebar';
+import {
+  MobileBottomDock,
+  MobileContextBar,
+  MobileToolBanner,
+  MobileToolsSheet,
+} from './components/MobileSheets';
 import {
   ComparisonModal,
   ExportModal,
@@ -69,6 +59,12 @@ export function App() {
   const [comparisonReport, setComparisonReport] = useState<DocumentComparisonReport | null>(null);
   const [leftDrawerOpen, setLeftDrawerOpen] = useState(false);
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+  const [mobileEditState, setMobileEditState] = useState<{
+    origPageIndex: number;
+    opIndex: number;
+    draft: string;
+  } | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = localStorage.getItem('pdf-studio-theme');
     return saved === 'dark' ? 'dark' : 'light';
@@ -558,6 +554,16 @@ export function App() {
                   annotations={state.annotations}
                   pendingSignatureDataUrl={pendingSig?.dataUrl ?? null}
                   pendingSignatureBytes={pendingSig?.bytes ?? null}
+                  onSetZoom={(z) => dispatch({ type: 'SET_ZOOM', zoom: z })}
+                  onDoubleTapZoom={() => {
+                    if (!currentPageData || !workspaceRef.current) return;
+                    const availW = Math.max(240, workspaceRef.current.clientWidth - 24);
+                    const fitZ = availW / currentPageData.info.width;
+                    dispatch({
+                      type: 'SET_ZOOM',
+                      zoom: Math.abs(state.zoom - fitZ) < 0.1 ? Math.min(1.6, fitZ * 1.65) : fitZ,
+                    });
+                  }}
                   canvasRefOut={(c) => {
                     activeCanvasRef.current = c;
                   }}
@@ -681,83 +687,134 @@ export function App() {
       </div>
 
       {state.parsedDoc && (
-        <div className="mobile-tool-rail">
-          <button
-            className={`tb-btn ${state.activeTool === 'select' ? 'active' : ''}`}
-            onClick={() => dispatch({ type: 'SET_TOOL', tool: 'select' })}
-          >
-            <MousePointer2 size={15} />
-            <span>Edit</span>
-          </button>
-          <button
-            className={`tb-btn ${state.activeTool === 'addText' ? 'active' : ''}`}
-            onClick={() => dispatch({ type: 'SET_TOOL', tool: 'addText' })}
-          >
-            <Type size={15} />
-            <span>Text</span>
-          </button>
-          <button className="tb-btn" onClick={() => imageInputRef.current?.click()}>
-            <ImagePlus size={15} />
-            <span>Image</span>
-          </button>
-          <button
-            className={`tb-btn ${state.activeTool === 'highlight' ? 'active' : ''}`}
-            onClick={() => dispatch({ type: 'SET_TOOL', tool: 'highlight' })}
-          >
-            <Highlighter size={15} />
-            <span>Highlight</span>
-          </button>
-          <button
-            className={`tb-btn ${state.activeTool === 'rect' ? 'active' : ''}`}
-            onClick={() => dispatch({ type: 'SET_TOOL', tool: 'rect' })}
-          >
-            <Square size={15} />
-            <span>Rect</span>
-          </button>
-          <button
-            className={`tb-btn ${state.activeTool === 'note' ? 'active' : ''}`}
-            onClick={() => dispatch({ type: 'SET_TOOL', tool: 'note' })}
-          >
-            <StickyNote size={15} />
-            <span>Note</span>
-          </button>
-          <button
-            className={`tb-btn ${state.activeTool === 'ink' ? 'active' : ''}`}
-            onClick={() => dispatch({ type: 'SET_TOOL', tool: 'ink' })}
-          >
-            <PenTool size={15} />
-            <span>Draw</span>
-          </button>
-          <button className="tb-btn" onClick={() => setShowSignature(true)}>
-            <Signature size={15} />
-            <span>Sign</span>
-          </button>
-          <button className="tb-btn" onClick={() => setShowFind((v) => !v)}>
-            <Search size={15} />
-            <span>Find</span>
-          </button>
-          <button
-            className="tb-btn"
-            onClick={() =>
-              dispatch({ type: 'ROTATE_PAGE', pageIndex: state.currentPage, deltaDeg: 90 })
+        <>
+          <MobileToolBanner
+            activeTool={state.activeTool}
+            onDone={() => dispatch({ type: 'SET_TOOL', tool: 'select' })}
+          />
+          <MobileContextBar
+            selectedItem={state.selectedItem}
+            currentFontSize={
+              state.selectedItem?.kind === 'textRun' && currentPageData
+                ? (state.textPatches[state.selectedItem.origPageIndex]?.[
+                    state.selectedItem.opIndex
+                  ]?.fontSize ??
+                  currentPageData.textRuns.find(
+                    (r) => r.opIndex === (state.selectedItem as { opIndex: number }).opIndex,
+                  )?.fontSize)
+                : undefined
             }
-          >
-            <RotateCw size={15} />
-            <span>Rotate</span>
-          </button>
-          <button className="tb-btn" onClick={handleRunOcr} disabled={isOcrRunning}>
-            <ScanText size={15} />
-            <span>{isOcrRunning ? 'OCR...' : 'OCR'}</span>
-          </button>
-          <button className="tb-btn" onClick={() => setShowMergeSplit(true)}>
-            <Layers size={15} />
-            <span>Merge</span>
-          </button>
-          <button className="tb-btn" onClick={handleOpenCompare}>
-            <GitCompare size={15} />
-            <span>Compare</span>
-          </button>
-        </div>
+            onEditInline={() => {
+              if (state.selectedItem?.kind === 'textRun' && currentPageData) {
+                const run = currentPageData.textRuns.find(
+                  (r) => r.opIndex === (state.selectedItem as { opIndex: number }).opIndex,
+                );
+                if (run) {
+                  const curText =
+                    state.textPatches[state.selectedItem.origPageIndex]?.[run.opIndex]?.text ??
+                    run.text;
+                  setMobileEditState({
+                    origPageIndex: state.selectedItem.origPageIndex,
+                    opIndex: run.opIndex,
+                    draft: curText,
+                  });
+                }
+              }
+            }}
+            onStepFontSize={(delta) => {
+              if (state.selectedItem?.kind === 'textRun' && currentPageData) {
+                const run = currentPageData.textRuns.find(
+                  (r) => r.opIndex === (state.selectedItem as { opIndex: number }).opIndex,
+                );
+                if (!run) return;
+                const cur =
+                  state.textPatches[state.selectedItem.origPageIndex]?.[run.opIndex]?.fontSize ??
+                  run.fontSize;
+                dispatch({
+                  type: 'PATCH_TEXT_RUN',
+                  origPageIndex: state.selectedItem.origPageIndex,
+                  opIndex: run.opIndex,
+                  patch: { fontSize: Math.max(6, Math.min(96, Number((cur + delta).toFixed(1)))) },
+                });
+              }
+            }}
+            onOpenFormat={() => {
+              setRightDrawerOpen(true);
+              setLeftDrawerOpen(false);
+            }}
+            onDelete={() => {
+              const sel = state.selectedItem;
+              if (!sel) return;
+              if (sel.kind === 'textRun') {
+                dispatch({
+                  type: 'PATCH_TEXT_RUN',
+                  origPageIndex: sel.origPageIndex,
+                  opIndex: sel.opIndex,
+                  patch: { deleted: true },
+                });
+              } else if (sel.kind === 'addedText') {
+                dispatch({ type: 'DELETE_ADDED_TEXT', id: sel.id });
+              } else if (sel.kind === 'addedImage') {
+                dispatch({ type: 'DELETE_ADDED_IMAGE', id: sel.id });
+              } else if (sel.kind === 'image') {
+                dispatch({
+                  type: 'REMOVE_EXISTING_IMAGE',
+                  origPageIndex: sel.origPageIndex,
+                  opIndex: sel.opIndex,
+                });
+              } else if (sel.kind === 'annotation') {
+                dispatch({ type: 'DELETE_ANNOTATION', id: sel.id });
+              }
+            }}
+            onClearSelection={() => dispatch({ type: 'SELECT_ITEM', item: null })}
+          />
+          <MobileBottomDock
+            currentPage={state.currentPage}
+            totalPages={state.pageOrder.length}
+            zoom={state.zoom}
+            isLeftOpen={leftDrawerOpen}
+            isRightOpen={rightDrawerOpen}
+            isToolsOpen={mobileToolsOpen}
+            onTogglePages={() => {
+              setLeftDrawerOpen((v) => !v);
+              setRightDrawerOpen(false);
+              setMobileToolsOpen(false);
+            }}
+            onToggleTools={() => {
+              setMobileToolsOpen((v) => !v);
+              setLeftDrawerOpen(false);
+              setRightDrawerOpen(false);
+            }}
+            onFitWidth={handleFitWidth}
+            onToggleInspector={() => {
+              setRightDrawerOpen((v) => !v);
+              setLeftDrawerOpen(false);
+              setMobileToolsOpen(false);
+            }}
+          />
+          {mobileToolsOpen && (
+            <MobileToolsSheet
+              activeTool={state.activeTool}
+              zoom={state.zoom}
+              theme={theme}
+              isOcrRunning={isOcrRunning}
+              onClose={() => setMobileToolsOpen(false)}
+              onSelectTool={(tool) => dispatch({ type: 'SET_TOOL', tool })}
+              onTriggerImageUpload={() => imageInputRef.current?.click()}
+              onOpenSignature={() => setShowSignature(true)}
+              onRunOcr={handleRunOcr}
+              onToggleFind={() => setShowFind((v) => !v)}
+              onRotateRight={() =>
+                dispatch({ type: 'ROTATE_PAGE', pageIndex: state.currentPage, deltaDeg: 90 })
+              }
+              onOpenMergeSplit={() => setShowMergeSplit(true)}
+              onOpenCompare={handleOpenCompare}
+              onSetZoom={(z) => dispatch({ type: 'SET_ZOOM', zoom: z })}
+              onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+              onCloseDoc={handleCloseDoc}
+            />
+          )}
+        </>
       )}
 
       {state.parsedDoc && (
@@ -843,6 +900,62 @@ export function App() {
             setTimeout(() => URL.revokeObjectURL(url), 1000);
           }}
         />
+      )}
+
+      {mobileEditState && (
+        <div className="mobile-text-editor-bar">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <strong style={{ fontSize: 13 }}>Edit text</strong>
+            <button
+              className="tb-btn danger-outline"
+              style={{ minHeight: 32, padding: '0 10px', fontSize: 12 }}
+              onClick={() => {
+                dispatch({
+                  type: 'PATCH_TEXT_RUN',
+                  origPageIndex: mobileEditState.origPageIndex,
+                  opIndex: mobileEditState.opIndex,
+                  patch: { deleted: true },
+                });
+                setMobileEditState(null);
+              }}
+            >
+              Delete
+            </button>
+          </div>
+          <textarea
+            autoFocus
+            className="field-textarea"
+            rows={2}
+            value={mobileEditState.draft}
+            onChange={(e) =>
+              setMobileEditState((prev) => (prev ? { ...prev, draft: e.target.value } : null))
+            }
+          />
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <button
+              className="tb-btn secondary"
+              style={{ minHeight: 40, padding: '0 14px' }}
+              onClick={() => setMobileEditState(null)}
+            >
+              Cancel
+            </button>
+            <button
+              className="tb-btn primary"
+              style={{ minHeight: 40, padding: '0 16px' }}
+              onClick={() => {
+                dispatch({
+                  type: 'PATCH_TEXT_RUN',
+                  origPageIndex: mobileEditState.origPageIndex,
+                  opIndex: mobileEditState.opIndex,
+                  patch: { text: mobileEditState.draft },
+                });
+                setMobileEditState(null);
+              }}
+            >
+              Apply
+            </button>
+          </div>
+        </div>
       )}
 
       {toast && <div className="toast-banner">{toast}</div>}

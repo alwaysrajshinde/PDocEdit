@@ -66,6 +66,8 @@ interface PageWorkspaceProps {
   annotations: PdfAnnotationItem[];
   pendingSignatureDataUrl: string | null;
   pendingSignatureBytes: Uint8Array | null;
+  onSetZoom?: (zoom: number) => void;
+  onDoubleTapZoom?: () => void;
   canvasRefOut: (canvas: HTMLCanvasElement | null) => void;
   onSelectItem: (item: SelectedItem) => void;
   onPatchTextRun: (origPageIndex: number, opIndex: number, patch: TextRunPatch) => void;
@@ -93,6 +95,8 @@ export function PageWorkspace(props: PageWorkspaceProps) {
     annotations,
     pendingSignatureDataUrl,
     pendingSignatureBytes,
+    onSetZoom,
+    onDoubleTapZoom,
     canvasRefOut,
     onSelectItem,
     onPatchTextRun,
@@ -109,6 +113,9 @@ export function PageWorkspace(props: PageWorkspaceProps) {
   const [bgColors, setBgColors] = useState<Record<number, string>>({});
   const [inlineEditOp, setInlineEditOp] = useState<number | null>(null);
   const [inlineDraft, setInlineDraft] = useState('');
+  const [pinchScale, setPinchScale] = useState(1);
+  const pinchRef = useRef<{ startDist: number; startZoom: number } | null>(null);
+  const lastTapRef = useRef<number>(0);
 
   // Drawing state for highlight, rect, ink
   const [drawStart, setDrawStart] = useState<{ vx: number; vy: number } | null>(null);
@@ -188,6 +195,13 @@ export function PageWorkspace(props: PageWorkspaceProps) {
     if (activeTool === 'select') {
       onSelectItem(null);
       setInlineEditOp(null);
+      const now = Date.now();
+      if (now - lastTapRef.current < 300) {
+        onDoubleTapZoom?.();
+        lastTapRef.current = 0;
+      } else {
+        lastTapRef.current = now;
+      }
       return;
     }
 
@@ -376,17 +390,48 @@ export function PageWorkspace(props: PageWorkspaceProps) {
   const pageAnnotations = annotations.filter((a) => a.pageIndex === displayPageIndex);
 
   return (
-    <div
-      className="page-stage"
-      style={{
-        cursor:
-          activeTool === 'select'
-            ? 'default'
-            : activeTool === 'addText'
-              ? 'text'
-              : 'crosshair',
-      }}
-    >
+    <>
+      <div
+        className="page-stage"
+        style={{
+          cursor:
+            activeTool === 'select'
+              ? 'default'
+              : activeTool === 'addText'
+                ? 'text'
+                : 'crosshair',
+          transform: pinchScale !== 1 ? `scale(${pinchScale})` : undefined,
+          transformOrigin: 'top center',
+        }}
+        onTouchStart={(e) => {
+          if (e.touches.length === 2) {
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            pinchRef.current = { startDist: Math.hypot(dx, dy), startZoom: zoom };
+          }
+        }}
+        onTouchMove={(e) => {
+          if (e.touches.length === 2 && pinchRef.current) {
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            const dist = Math.hypot(dx, dy);
+            if (pinchRef.current.startDist > 10) {
+              setPinchScale(Math.max(0.5, Math.min(2.5, dist / pinchRef.current.startDist)));
+            }
+          }
+        }}
+        onTouchEnd={() => {
+          if (pinchRef.current) {
+            const targetZoom = Math.max(
+              0.35,
+              Math.min(4.0, pinchRef.current.startZoom * pinchScale),
+            );
+            pinchRef.current = null;
+            setPinchScale(1);
+            onSetZoom?.(targetZoom);
+          }
+        }}
+      >
       <canvas ref={canvasRef} className="page-canvas" />
 
       <div
@@ -478,6 +523,8 @@ export function PageWorkspace(props: PageWorkspaceProps) {
             );
 
             if (inlineEditOp === run.opIndex) {
+              const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+              if (isMobile) return null;
               return (
                 <input
                   key={run.id}
@@ -901,7 +948,53 @@ export function PageWorkspace(props: PageWorkspaceProps) {
               </div>
             );
           })()}
+        </div>
       </div>
-    </div>
+
+      {/* Keyboard-Safe Mobile Text Editor (pinned near top so virtual keyboard never covers it) */}
+      {inlineEditOp !== null &&
+        typeof window !== 'undefined' &&
+        window.innerWidth < 768 && (
+          <div className="mobile-text-editor-bar" onPointerDown={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: 13 }}>Edit text</strong>
+              <button
+                className="tb-btn danger-outline"
+                style={{ minHeight: 32, padding: '0 10px', fontSize: 12 }}
+                onClick={() => {
+                  onPatchTextRun(origPageIndex, inlineEditOp, { deleted: true });
+                  setInlineEditOp(null);
+                }}
+              >
+                <Trash2 size={13} />
+                <span>Delete</span>
+              </button>
+            </div>
+            <textarea
+              autoFocus
+              className="field-textarea"
+              rows={2}
+              value={inlineDraft}
+              onChange={(e) => setInlineDraft(e.target.value)}
+            />
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button
+                className="tb-btn secondary"
+                style={{ minHeight: 40, padding: '0 14px' }}
+                onClick={() => setInlineEditOp(null)}
+              >
+                Cancel
+              </button>
+              <button
+                className="tb-btn primary"
+                style={{ minHeight: 40, padding: '0 16px' }}
+                onClick={() => commitInlineEdit(inlineEditOp)}
+              >
+                Apply
+              </button>
+            </div>
+          </div>
+        )}
+    </>
   );
 }
