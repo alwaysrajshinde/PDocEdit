@@ -1,7 +1,11 @@
 import { PDFDocument, PDFName, PDFString, StandardFonts, rgb } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { comparePdfDocuments, formatComparisonReportMarkdown } from '../comparisonEngine';
-import { parseToUnicodeCMap } from '../fontEncoding';
+import {
+  encodeTextForExistingFont,
+  parseToUnicodeCMap,
+  type PdfFontResource,
+} from '../fontEncoding';
 import { inspectPdfMetadataAndStructure, parseXmpPacket } from '../metadataInspector';
 import {
   createPdfFromImages,
@@ -601,5 +605,62 @@ describe('PDF Content-Stream Engine & Editor', () => {
       matchCase: true,
     });
     expect(state.addedTexts[0].text).toBe('Added $99,999.00 entry');
+  });
+
+  it('rejects unembedded/unobserved glyphs on subsetted single-byte fonts so .notdef boxes never appear', () => {
+    const subsetWithToUnicode: PdfFontResource = {
+      key: 'F1',
+      baseFont: 'ABCDEF+Arial-BoldMT',
+      cleanFamily: 'Arial-BoldMT',
+      subtype: 'TrueType',
+      isType0: false,
+      isSubsetted: true,
+      bytesPerChar: 1,
+      toUnicode: new Map([
+        [82, 'R'],
+        [97, 'a'],
+        [32, ' '],
+        [83, 'S'],
+        [104, 'h'],
+        [105, 'i'],
+        [110, 'n'],
+        [100, 'd'],
+        [101, 'e'],
+      ]),
+      fromUnicode: new Map([
+        ['R', 82],
+        ['a', 97],
+        [' ', 32],
+        ['S', 83],
+        ['h', 104],
+        ['i', 105],
+        ['n', 110],
+        ['d', 100],
+        ['e', 101],
+      ]),
+      widths: new Map(),
+      defaultWidth: 500,
+      hasToUnicode: true,
+      observedChars: new Set(['R', 'a', ' ', 'S', 'h', 'i', 'n', 'd', 'e']),
+    };
+
+    const res1 = encodeTextForExistingFont('Raj Shinde', subsetWithToUnicode);
+    expect(res1.ok).toBe(false);
+    expect(res1.missingChars).toEqual(['j']);
+
+    // Subsetted WinAnsi font without ToUnicode: 'j' was never observed in original stream
+    const subsetWithoutToUnicode: PdfFontResource = {
+      ...subsetWithToUnicode,
+      hasToUnicode: false,
+      fromUnicode: new Map(),
+      toUnicode: new Map(),
+    };
+    const res2 = encodeTextForExistingFont('Raj Shinde', subsetWithoutToUnicode);
+    expect(res2.ok).toBe(false);
+    expect(res2.missingChars).toEqual(['j']);
+
+    // Text using only observed subset glyphs remains encodable with the original font
+    const res3 = encodeTextForExistingFont('Ra Shinde', subsetWithoutToUnicode);
+    expect(res3.ok).toBe(true);
   });
 });

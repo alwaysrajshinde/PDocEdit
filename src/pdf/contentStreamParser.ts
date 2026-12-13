@@ -733,6 +733,28 @@ export function patchContentStreamOps(
   const substitutions: FontSubstitutionNotice[] = [];
   const neededStandardFonts = new Set<Exclude<StandardFontChoice, 'Original'>>();
 
+  // Pre-scan original text operators so subsetted fonts know which characters
+  // actually exist in the original page content stream before patching.
+  let scanFontKey = '';
+  for (const op of ops) {
+    if (op.operator === 'Tf' && op.operands[0]?.type === 'name') {
+      scanFontKey = op.operands[0].value;
+    } else if (op.operator === 'Tj' || op.operator === "'" || op.operator === '"') {
+      const f = fonts.get(scanFontKey);
+      if (f?.isSubsetted) {
+        const strTok = op.operands.find((t) => t.type === 'string');
+        if (strTok && strTok.type === 'string') decodePdfBytes(strTok.bytes, f);
+      }
+    } else if (op.operator === 'TJ' && op.operands[0]?.type === 'array') {
+      const f = fonts.get(scanFontKey);
+      if (f?.isSubsetted) {
+        for (const item of op.operands[0].items) {
+          if (item.type === 'string') decodePdfBytes(item.bytes, f);
+        }
+      }
+    }
+  }
+
   let curFontKey = '';
   let curFontSize = 12;
   let curTc = 0;

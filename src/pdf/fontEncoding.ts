@@ -112,6 +112,7 @@ export interface PdfFontResource {
   cleanFamily: string;
   subtype: string;
   isType0: boolean;
+  isSubsetted: boolean;
   bytesPerChar: 1 | 2;
   /** code -> unicode string */
   toUnicode: Map<number, string>;
@@ -121,6 +122,13 @@ export interface PdfFontResource {
   widths: Map<number, number>;
   defaultWidth: number;
   hasToUnicode: boolean;
+  /** Characters actually observed in original PDF content streams for this font */
+  observedChars: Set<string>;
+}
+
+export function hasSubsetPrefix(baseFont: string): boolean {
+  const clean = baseFont.startsWith('/') ? baseFont.slice(1) : baseFont;
+  return /^[A-Z]{6}\+/.test(clean);
 }
 
 export function stripSubsetPrefix(baseFont: string): string {
@@ -260,6 +268,7 @@ export function extractFontResource(
   const baseFontObj = resolveObj(context, fontDict.get(PDFName.of('BaseFont')));
   const baseFont = baseFontObj instanceof PDFName ? baseFontObj.decodeText() : 'Helvetica';
   const cleanFamily = stripSubsetPrefix(baseFont);
+  const isSubsetted = hasSubsetPrefix(baseFont);
 
   const isType0 = subtype === 'Type0';
   let bytesPerChar: 1 | 2 = isType0 ? 2 : 1;
@@ -378,12 +387,14 @@ export function extractFontResource(
     cleanFamily,
     subtype,
     isType0,
+    isSubsetted,
     bytesPerChar,
     toUnicode,
     fromUnicode,
     widths,
     defaultWidth,
     hasToUnicode,
+    observedChars: new Set<string>(),
   };
 }
 
@@ -444,6 +455,7 @@ export function decodePdfBytes(
       ch = decodeWinAnsiByte(code);
     }
     text += ch;
+    if (ch) font.observedChars.add(ch);
     const explicitW = font.widths.get(code);
     widthUnits += explicitW !== undefined ? explicitW : estimateCharWidthUnits(ch || ' ', font.cleanFamily);
   }
@@ -471,6 +483,13 @@ export function encodeTextForExistingFont(
       const code = font.fromUnicode.get(ch);
       if (code === undefined) {
         missing.push(ch);
+      } else if (
+        ch.trim() !== '' &&
+        font.widths.size > 0 &&
+        font.widths.has(code) &&
+        (font.widths.get(code) ?? 0) <= 0
+      ) {
+        missing.push(ch);
       } else {
         if (font.bytesPerChar === 2) {
           outBytes.push((code >> 8) & 0xff, code & 0xff);
@@ -479,8 +498,26 @@ export function encodeTextForExistingFont(
         }
       }
     } else {
-      const code = font.fromUnicode.get(ch) ?? WIN_ANSI_REVERSE.get(ch);
+      // If a single-byte font provides ToUnicode, only trust characters present in ToUnicode
+      // rather than blindly falling back to WinAnsi (which emits .notdef boxes on subset fonts).
+      const code = font.hasToUnicode
+        ? font.fromUnicode.get(ch)
+        : (font.fromUnicode.get(ch) ?? WIN_ANSI_REVERSE.get(ch));
       if (code === undefined) {
+        missing.push(ch);
+      } else if (
+        ch.trim() !== '' &&
+        font.widths.size > 0 &&
+        (!font.widths.has(code) || (font.widths.get(code) ?? 0) <= 0)
+      ) {
+        missing.push(ch);
+      } else if (
+        font.isSubsetted &&
+        !font.hasToUnicode &&
+        ch.trim() !== '' &&
+        font.observedChars.size > 0 &&
+        !font.observedChars.has(ch)
+      ) {
         missing.push(ch);
       } else {
         outBytes.push(code & 0xff);
