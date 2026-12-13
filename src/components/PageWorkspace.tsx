@@ -518,12 +518,12 @@ export function PageWorkspace(props: PageWorkspaceProps) {
             const dy = isDraggingThis ? dragState.curDy : (patch?.dy ?? 0);
             const showAsEdited = isEdited || isDraggingThis;
             const fontSize = patch?.fontSize ?? run.fontSize;
-            const origBox = toBoxStyle(run.x, run.y - run.height * 0.14, run.width, run.height * 1.04);
+            const origBox = toBoxStyle(run.x, run.y - run.height * 0.22, run.width, run.height * 1.16);
             const movedBox = toBoxStyle(
               run.x + dx,
-              run.y + dy - fontSize * 0.14,
+              run.y + dy - fontSize * 0.22,
               run.width,
-              fontSize * 1.04,
+              fontSize * 1.16,
             );
             const cssFont = cssFontFromPdf(
               patch?.fontFamily && patch.fontFamily !== 'Original'

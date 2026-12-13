@@ -364,6 +364,15 @@ export function App() {
     replace: string,
     matchCase: boolean
   ): FindStatus => {
+    if (
+      !lastFindQueryRef.current ||
+      lastFindQueryRef.current.find !== find ||
+      lastFindQueryRef.current.matchCase !== matchCase
+    ) {
+      findCursorRef.current = -1;
+      lastFindQueryRef.current = { find, matchCase };
+    }
+
     const matches = collectFindMatches(find, matchCase);
     if (matches.length === 0) {
       findCursorRef.current = -1;
