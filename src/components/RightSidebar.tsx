@@ -16,6 +16,7 @@ import {
 import { useState } from 'react';
 import { chooseSubstituteStandardFont, encodeTextForExistingFont } from '../pdf/fontEncoding';
 import type { ParsedDocumentData } from '../pdf/pdfEngine';
+import { DatePickerDropdown } from './DatePickerDropdown';
 import type {
   MetadataInspectionResult,
   PdfAddedImage,
@@ -397,6 +398,21 @@ export function RightSidebar(props: RightSidebarProps) {
               />
             </div>
 
+            <DatePickerDropdown
+              key={`dp-${selectedItem.origPageIndex}-${selectedItem.opIndex}`}
+              currentText={currentText}
+              onApplyDate={(formatted, replacedMatched) => {
+                const updated = replacedMatched
+                  ? currentText.replace(replacedMatched, formatted)
+                  : currentText.trim()
+                    ? `${currentText} ${formatted}`
+                    : formatted;
+                onPatchTextRun(selectedItem.origPageIndex, selectedItem.opIndex, {
+                  text: updated,
+                });
+              }}
+            />
+
             {hasOverflow && (
               <div className="info-card warning" style={{ fontSize: 11.5 }}>
                 <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
@@ -578,6 +594,19 @@ export function RightSidebar(props: RightSidebarProps) {
                 onChange={(e) => onUpdateAddedText(item.id, { text: e.target.value })}
               />
             </div>
+
+            <DatePickerDropdown
+              key={`dp-added-${item.id}`}
+              currentText={item.text}
+              onApplyDate={(formatted, replacedMatched) => {
+                const updated = replacedMatched
+                  ? item.text.replace(replacedMatched, formatted)
+                  : item.text.trim()
+                    ? `${item.text} ${formatted}`
+                    : formatted;
+                onUpdateAddedText(item.id, { text: updated });
+              }}
+            />
 
             <div className="field-group">
               <label className="field-label">Font</label>
