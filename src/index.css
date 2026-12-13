@@ -138,7 +138,7 @@ code,
 .toolbar-tools-desktop {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   flex: 1 1 auto;
   min-width: 0;
   gap: 2px;
@@ -244,6 +244,11 @@ code,
   cursor: pointer;
   transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
   white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tb-btn svg,
+.icon-mini-btn svg {
   flex-shrink: 0;
 }
 
@@ -900,7 +905,7 @@ code,
 
 @media (max-width: 1400px) and (min-width: 1024px) {
   .doc-title-pill {
-    max-width: 110px;
+    max-width: 100px;
   }
 
   .compact-label {
@@ -908,7 +913,12 @@ code,
   }
 
   .toolbar-tools-desktop .tb-btn {
-    padding: 0 7px;
+    padding: 0 6px;
+    min-width: 30px;
+  }
+
+  .toolbar-divider {
+    margin: 0 2px;
   }
 }
 
