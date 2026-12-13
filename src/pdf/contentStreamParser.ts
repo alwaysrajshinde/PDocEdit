@@ -735,8 +735,11 @@ export function patchContentStreamOps(
 
   let curFontKey = '';
   let curFontSize = 12;
+  let curTc = 0;
+  let curTw = 0;
   let curColor: RgbColor = { r: 0, g: 0, b: 0 };
-  let curColorOp: 'rg' | 'g' = 'g';
+  let curCmyk: [number, number, number, number] = [0, 0, 0, 1];
+  let curColorOp: 'rg' | 'g' | 'k' = 'g';
   const ctmStack: Matrix6[] = [];
   let ctm: Matrix6 = [1, 0, 0, 1, 0, 0];
   let tm: Matrix6 = [1, 0, 0, 1, 0, 0];
@@ -790,6 +793,10 @@ export function patchContentStreamOps(
     } else if (op.operator === 'Tf' && op.operands[0]?.type === 'name') {
       curFontKey = op.operands[0].value;
       curFontSize = numAt(op.operands, 1, 12);
+    } else if (op.operator === 'Tc') {
+      curTc = numAt(op.operands, 0, 0);
+    } else if (op.operator === 'Tw') {
+      curTw = numAt(op.operands, 0, 0);
     } else if (op.operator === 'rg' && op.operands.length >= 3) {
       curColor = {
         r: numAt(op.operands, 0, 0),
@@ -801,6 +808,14 @@ export function patchContentStreamOps(
       const v = numAt(op.operands, 0, 0);
       curColor = { r: v, g: v, b: v };
       curColorOp = 'g';
+    } else if (op.operator === 'k' && op.operands.length >= 4) {
+      curCmyk = [
+        numAt(op.operands, 0, 0),
+        numAt(op.operands, 1, 0),
+        numAt(op.operands, 2, 0),
+        numAt(op.operands, 3, 1),
+      ];
+      curColorOp = 'k';
     }
 
     // Remove embedded image XObject if requested
@@ -824,9 +839,12 @@ export function patchContentStreamOps(
       continue;
     }
 
+    const comb = mulMatrix(tm, ctm);
+    const scaleY = Math.hypot(comb[2], comb[3]) || 1;
     const origFont = fonts.get(curFontKey);
     let targetFontKey = curFontKey;
-    let targetFontSize = patch.fontSize ?? curFontSize;
+    let targetFontSize =
+      patch.fontSize !== undefined ? patch.fontSize / scaleY : curFontSize;
     let useStandardFont: Exclude<StandardFontChoice, 'Original'> | null = null;
 
     if (patch.fontFamily && patch.fontFamily !== 'Original') {
@@ -890,6 +908,18 @@ export function patchContentStreamOps(
       });
     }
 
+    const needSpacingReset =
+      useStandardFont !== null && (Math.abs(curTc) > 0.001 || Math.abs(curTw) > 0.001);
+
+    if (needSpacingReset) {
+      if (Math.abs(curTc) > 0.001) {
+        outOps.push({ index: op.index, operator: 'Tc', operands: [makeNumToken(0)] });
+      }
+      if (Math.abs(curTw) > 0.001) {
+        outOps.push({ index: op.index, operator: 'Tw', operands: [makeNumToken(0)] });
+      }
+    }
+
     if (needFontOverride && targetFontKey) {
       outOps.push({
         index: op.index,
@@ -940,12 +970,32 @@ export function patchContentStreamOps(
             makeNumToken(curColor.b),
           ],
         });
+      } else if (curColorOp === 'k') {
+        outOps.push({
+          index: op.index,
+          operator: 'k',
+          operands: [
+            makeNumToken(curCmyk[0]),
+            makeNumToken(curCmyk[1]),
+            makeNumToken(curCmyk[2]),
+            makeNumToken(curCmyk[3]),
+          ],
+        });
       } else {
         outOps.push({
           index: op.index,
           operator: 'g',
           operands: [makeNumToken(curColor.r)],
         });
+      }
+    }
+
+    if (needSpacingReset) {
+      if (Math.abs(curTc) > 0.001) {
+        outOps.push({ index: op.index, operator: 'Tc', operands: [makeNumToken(curTc)] });
+      }
+      if (Math.abs(curTw) > 0.001) {
+        outOps.push({ index: op.index, operator: 'Tw', operands: [makeNumToken(curTw)] });
       }
     }
 

@@ -467,4 +467,50 @@ describe('PDF Content-Stream Engine & Editor', () => {
     expect(imgParsed.pageCount).toBe(1);
     expect(imgParsed.pages[0].info.imageCount).toBe(1);
   });
+
+  it('preserves exact user-space fontSize when Tm has scaling and restores CMYK color', async () => {
+    const doc = await PDFDocument.create();
+    const helv = await doc.embedFont(StandardFonts.Helvetica);
+    const page = doc.addPage([612, 792]);
+    page.node.Resources()!.set(PDFName.of('Font'), doc.context.obj({ F1: helv.ref }));
+
+    // Use 12 0 0 12 Tm with /F1 1 Tf (effective 12pt) and CMYK black (0 0 0 1 k)
+    const stream = doc.context.flateStream(
+      'BT /F1 1 Tf 0 0 0 1 k 12 0 0 12 50 700 Tm (Scaled Line) Tj 0 -2 Td (Next Line) Tj ET',
+    );
+    page.node.set(PDFName.of('Contents'), doc.context.register(stream));
+
+    const bytes = new Uint8Array(await doc.save());
+    const parsed = await parsePdfDocument(bytes);
+    expect(parsed.pages[0].textRuns[0].fontSize).toBeCloseTo(12, 1);
+
+    const patches = new Map([
+      [
+        0,
+        new Map([
+          [
+            parsed.pages[0].textRuns[0].opIndex,
+            { text: 'Scaled Edited', fontSize: 18, color: { r: 0.9, g: 0.1, b: 0.1 } },
+          ],
+        ]),
+      ],
+    ]);
+    const { bytes: exported } = await exportPdfDocument({
+      originalBytes: bytes,
+      pageOrder: [0],
+      pageRotations: new Map(),
+      textPatches: patches,
+      removedImageOps: new Map(),
+      addedTexts: [],
+      addedImages: [],
+      annotations: [],
+    });
+
+    const reParsed = await parsePdfDocument(exported);
+    expect(reParsed.pages[0].textRuns[0].text).toBe('Scaled Edited');
+    expect(reParsed.pages[0].textRuns[0].fontSize).toBeCloseTo(18, 1);
+    // Next line must stay 12pt and black (CMYK restored)
+    expect(reParsed.pages[0].textRuns[1].fontSize).toBeCloseTo(12, 1);
+    expect(reParsed.pages[0].textRuns[1].color.r).toBeCloseTo(0, 1);
+  });
 });
