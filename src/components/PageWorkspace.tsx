@@ -35,6 +35,21 @@ function rgbCss(c: RgbColor, alpha = 1): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+function sampleCanvasBg(canvas: HTMLCanvasElement | null, vx: number, vy: number): string {
+  if (!canvas || canvas.width === 0 || canvas.height === 0) return '#ffffff';
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return '#ffffff';
+  const dpr = window.devicePixelRatio || 1;
+  const px = Math.max(0, Math.min(canvas.width - 1, Math.round(vx * dpr)));
+  const py = Math.max(0, Math.min(canvas.height - 1, Math.round(vy * dpr)));
+  try {
+    const data = ctx.getImageData(px, py, 1, 1).data;
+    return `rgb(${data[0]}, ${data[1]}, ${data[2]})`;
+  } catch {
+    return '#ffffff';
+  }
+}
+
 interface PageWorkspaceProps {
   pdfJsDoc: PdfJsDocument;
   pageData: ParsedPageData;
@@ -91,6 +106,7 @@ export function PageWorkspace(props: PageWorkspaceProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const layerRef = useRef<HTMLDivElement | null>(null);
   const [viewport, setViewport] = useState<PdfJsViewport | null>(null);
+  const [bgColors, setBgColors] = useState<Record<number, string>>({});
   const [inlineEditOp, setInlineEditOp] = useState<number | null>(null);
   const [inlineDraft, setInlineDraft] = useState('');
 
@@ -132,14 +148,31 @@ export function PageWorkspace(props: PageWorkspaceProps) {
 
     renderPdfPageToCanvas(pdfJsDoc, origPageIndex + 1, canvas, zoom, rotation)
       .then((vp) => {
-        if (!cancelled) setViewport(vp);
+        if (cancelled) return;
+        setViewport(vp);
+        const sampled: Record<number, string> = {};
+        for (const run of pageData.textRuns) {
+          const [vx1, vy1] = vp.convertToViewportPoint(run.x, run.y - run.height * 0.14);
+          const [vx2, vy2] = vp.convertToViewportPoint(
+            run.x + run.width,
+            run.y + run.height * 0.9,
+          );
+          const left = Math.min(vx1, vx2);
+          const top = Math.min(vy1, vy2);
+          sampled[run.opIndex] = sampleCanvasBg(
+            canvas,
+            Math.max(1, left - 4),
+            Math.max(1, top + 2),
+          );
+        }
+        setBgColors(sampled);
       })
       .catch(() => {});
 
     return () => {
       cancelled = true;
     };
-  }, [pdfJsDoc, origPageIndex, zoom, rotation, canvasRefOut]);
+  }, [pdfJsDoc, origPageIndex, zoom, rotation, canvasRefOut, pageData.textRuns]);
 
   const getLocalCoords = (e: PointerEvent) => {
     const rect = layerRef.current?.getBoundingClientRect();
@@ -479,6 +512,8 @@ export function PageWorkspace(props: PageWorkspaceProps) {
               );
             }
 
+            const bgSample = bgColors[run.opIndex] ?? '#ffffff';
+
             return (
               <div key={run.id}>
                 {/* Mask original position if edited/moved/deleted */}
@@ -486,8 +521,11 @@ export function PageWorkspace(props: PageWorkspaceProps) {
                   <div
                     className={`text-run-box ${isDeleted ? 'deleted-preview' : ''}`}
                     style={{
-                      ...origBox,
-                      background: '#ffffff',
+                      left: Math.max(0, origBox.left - 2),
+                      top: Math.max(0, origBox.top - 1),
+                      width: origBox.width + 8,
+                      height: origBox.height + 2,
+                      background: bgSample,
                     }}
                   />
                 )}
@@ -502,10 +540,11 @@ export function PageWorkspace(props: PageWorkspaceProps) {
                       ...(showAsEdited
                         ? {
                             width: 'auto',
-                            minWidth: movedBox.width,
+                            minWidth: movedBox.width + 6,
                             maxWidth: Math.max(movedBox.width, viewport.width - movedBox.left - 8),
                             minHeight: movedBox.height,
                             height: 'auto',
+                            background: bgSample,
                           }
                         : {}),
                       fontSize: fontSize * zoom,

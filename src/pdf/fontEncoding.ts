@@ -387,6 +387,34 @@ export function extractFontResource(
   };
 }
 
+function estimateCharWidthUnits(ch: string, cleanFamily: string): number {
+  const lower = cleanFamily.toLowerCase();
+  if (lower.includes('courier') || lower.includes('mono')) return 600;
+
+  let w = 550;
+  if (ch === ' ' || ch === '.' || ch === ',' || ch === ':' || ch === ';' || ch === '!' || ch === '|') {
+    w = 290;
+  } else if (ch === 'i' || ch === 'l' || ch === 'j' || ch === 't' || ch === 'f' || ch === 'r' || ch === 'I') {
+    w = 320;
+  } else if (ch === 'm' || ch === 'w' || ch === 'M' || ch === 'W') {
+    w = 840;
+  } else if (ch >= 'A' && ch <= 'Z') {
+    w = 720;
+  } else if (ch >= '0' && ch <= '9') {
+    w = 570;
+  } else if (ch === '&' || ch === '%' || ch === '@' || ch === '#') {
+    w = 760;
+  }
+
+  if (lower.includes('bold') || lower.includes('black') || lower.includes('heavy')) {
+    w *= 1.09;
+  }
+  if (lower.includes('times') || lower.includes('serif')) {
+    w *= 0.93;
+  }
+  return w;
+}
+
 export function decodePdfBytes(
   bytes: Uint8Array,
   font: PdfFontResource | undefined,
@@ -396,7 +424,7 @@ export function decodePdfBytes(
     for (let i = 0; i < bytes.length; i++) {
       text += decodeWinAnsiByte(bytes[i]);
     }
-    return { text, widthEm: bytes.length * 0.5 };
+    return { text, widthEm: bytes.length * 0.55 };
   }
 
   let text = '';
@@ -408,13 +436,16 @@ export function decodePdfBytes(
       step === 2 && i + 1 < bytes.length
         ? (bytes[i] << 8) | bytes[i + 1]
         : bytes[i];
+    let ch = '';
     const mapped = font.toUnicode.get(code);
     if (mapped !== undefined) {
-      text += mapped;
+      ch = mapped;
     } else if (step === 1) {
-      text += decodeWinAnsiByte(code);
+      ch = decodeWinAnsiByte(code);
     }
-    widthUnits += font.widths.get(code) ?? font.defaultWidth;
+    text += ch;
+    const explicitW = font.widths.get(code);
+    widthUnits += explicitW !== undefined ? explicitW : estimateCharWidthUnits(ch || ' ', font.cleanFamily);
   }
 
   return { text, widthEm: widthUnits / 1000 };
