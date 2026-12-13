@@ -554,7 +554,13 @@ export function extractPageElements(
             if (item.type === 'string' || item.type === 'hex') {
               const decoded = decodePdfBytes(item.bytes, font);
               text += decoded.text;
-              totalWidth += decoded.widthEm * Math.abs(state.fontSize) * scaleX;
+              const charCount = decoded.text.length;
+              const spaceCount = (decoded.text.match(/ /g) ?? []).length;
+              totalWidth +=
+                (decoded.widthEm * Math.abs(state.fontSize) +
+                  charCount * state.charSpacing +
+                  spaceCount * state.wordSpacing) *
+                scaleX;
             } else if (item.type === 'number') {
               // Kerning adjustment in thousandths of text space unit
               const kernPt = (-item.value / 1000) * Math.abs(state.fontSize) * scaleX;
@@ -569,7 +575,13 @@ export function extractPageElements(
           if (strTok && (strTok.type === 'string' || strTok.type === 'hex')) {
             const decoded = decodePdfBytes(strTok.bytes, font);
             text = decoded.text;
-            totalWidth = decoded.widthEm * Math.abs(state.fontSize) * scaleX;
+            const charCount = decoded.text.length;
+            const spaceCount = (decoded.text.match(/ /g) ?? []).length;
+            totalWidth =
+              (decoded.widthEm * Math.abs(state.fontSize) +
+                charCount * state.charSpacing +
+                spaceCount * state.wordSpacing) *
+              scaleX;
           }
         }
 
@@ -742,14 +754,16 @@ export function patchContentStreamOps(
     } else if (op.operator === 'Tj' || op.operator === "'" || op.operator === '"') {
       const f = fonts.get(scanFontKey);
       if (f?.isSubsetted) {
-        const strTok = op.operands.find((t) => t.type === 'string');
-        if (strTok && strTok.type === 'string') decodePdfBytes(strTok.bytes, f);
+        const strTok = op.operands.find((t) => t.type === 'string' || t.type === 'hex');
+        if (strTok && (strTok.type === 'string' || strTok.type === 'hex')) {
+          decodePdfBytes(strTok.bytes, f);
+        }
       }
     } else if (op.operator === 'TJ' && op.operands[0]?.type === 'array') {
       const f = fonts.get(scanFontKey);
       if (f?.isSubsetted) {
         for (const item of op.operands[0].items) {
-          if (item.type === 'string') decodePdfBytes(item.bytes, f);
+          if (item.type === 'string' || item.type === 'hex') decodePdfBytes(item.bytes, f);
         }
       }
     }
@@ -966,6 +980,19 @@ export function patchContentStreamOps(
     }
 
     if (encodedBytes !== null) {
+      if (op.operator === "'" || op.operator === '"') {
+        if (op.operator === '"' && op.operands.length >= 2) {
+          const twTok = op.operands[0];
+          const tcTok = op.operands[1];
+          if (twTok.type === 'number') {
+            outOps.push({ index: op.index, operator: 'Tw', operands: [twTok] });
+          }
+          if (tcTok.type === 'number') {
+            outOps.push({ index: op.index, operator: 'Tc', operands: [tcTok] });
+          }
+        }
+        outOps.push({ index: op.index, operator: 'T*', operands: [] });
+      }
       outOps.push({
         index: op.index,
         operator: 'Tj',

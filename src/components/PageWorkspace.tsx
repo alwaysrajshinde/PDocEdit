@@ -619,7 +619,7 @@ export function PageWorkspace(props: PageWorkspaceProps) {
                         origPageIndex,
                         opIndex: run.opIndex,
                       });
-                      if (!wasSelected) return;
+                      if (!wasSelected || e.detail >= 2) return;
                       const { vx: lvx, vy: lvy } = getLocalCoords(e);
                       const [px, py] = viewport.convertToPdfPoint(lvx, lvy);
                       setDragState({
@@ -644,6 +644,38 @@ export function PageWorkspace(props: PageWorkspaceProps) {
                     title="Click to select, drag to move, double-click to edit inline"
                   >
                     {showAsEdited ? (patch?.text ?? run.text) : ''}
+                    {isSelected && (
+                      <button
+                        type="button"
+                        className="desktop-only"
+                        style={{
+                          position: 'absolute',
+                          top: -24,
+                          left: 0,
+                          height: 20,
+                          padding: '0 8px',
+                          borderRadius: 4,
+                          border: '1px solid var(--accent)',
+                          background: 'var(--accent)',
+                          color: '#ffffff',
+                          fontSize: 11,
+                          fontWeight: 600,
+                          lineHeight: '18px',
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                          boxShadow: '0 2px 6px rgba(0, 0, 0, 0.16)',
+                          zIndex: 20,
+                        }}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setInlineDraft(patch?.text ?? run.text);
+                          setInlineEditOp(run.opIndex);
+                        }}
+                      >
+                        Edit text
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
