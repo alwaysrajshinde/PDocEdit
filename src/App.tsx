@@ -1,6 +1,7 @@
 import { Camera, FileUp, ShieldCheck } from 'lucide-react';
 import { useCallback, useEffect, useReducer, useRef, useState, type DragEvent } from 'react';
 import { BottomToolbar } from './components/BottomToolbar';
+import { BrandLogo } from './components/BrandLogo';
 import { LeftSidebar } from './components/LeftSidebar';
 import {
   MobileBottomDock,
@@ -862,6 +863,10 @@ export function App() {
         ) : (
           <main className="main-workspace">
             <div className={`start-sheet ${isDragging ? 'dragging' : ''}`}>
+              <div className="start-brand">
+                <BrandLogo size={44} />
+                <span className="start-brand-name">PDocEdit</span>
+              </div>
               <h1 className="start-title">Open a PDF to edit</h1>
               <p className="start-lead">
                 Edit existing text directly in the PDF content stream, inspect XMP metadata and

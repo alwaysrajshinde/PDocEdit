@@ -1,7 +1,6 @@
 import {
   Download,
   EyeOff,
-  FileText,
   FolderOpen,
   GitCompare,
   Highlighter,
@@ -26,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import type { EditorTool } from '../state/editorReducer';
+import { BrandLogo } from './BrandLogo';
 
 interface TopToolbarProps {
   hasDoc: boolean;
@@ -106,7 +106,7 @@ export function TopToolbar(props: TopToolbarProps) {
 
         <div className={`brand-mark ${hasDoc ? 'hide-on-mobile-doc' : ''}`}>
           <div className="brand-glyph">
-            <FileText size={15} strokeWidth={1.75} />
+            <BrandLogo size={28} />
           </div>
           <span className="desktop-only">PDocEdit</span>
         </div>

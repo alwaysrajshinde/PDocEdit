@@ -174,12 +174,25 @@ code,
   width: 28px;
   height: 28px;
   border-radius: var(--radius-sm);
-  background: var(--text-primary);
-  color: var(--bg-chrome);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+
+.start-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.start-brand-name {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
 }
 
 .doc-title-pill {
