@@ -663,4 +663,59 @@ describe('PDF Content-Stream Engine & Editor', () => {
     const res3 = encodeTextForExistingFont('Ra Shinde', subsetWithoutToUnicode);
     expect(res3.ok).toBe(true);
   });
+
+  it('replaces a single word cleanly in multi-word text and preserves exact text on export', async () => {
+    const doc = await PDFDocument.create();
+    const helv = await doc.embedFont(StandardFonts.Helvetica);
+    const p1 = doc.addPage([612, 792]);
+    p1.drawText('Dear Nitin Sham Chorage,', { x: 50, y: 700, size: 12, font: helv });
+    p1.drawText('Start date: 1st December 2026', { x: 50, y: 680, size: 12, font: helv });
+
+    const bytes = new Uint8Array(await doc.save());
+    const parsed = await parsePdfDocument(bytes);
+    const inspection = await inspectPdfMetadataAndStructure(bytes);
+
+    let state = editorReducer(initialEditorState, {
+      type: 'LOAD_DOCUMENT',
+      fileName: 'letter.pdf',
+      bytes,
+      parsedDoc: parsed,
+      inspection,
+      outline: [],
+    });
+
+    const targetRun = parsed.pages[0].textRuns.find((r) => r.text.includes('Sham'))!;
+    expect(targetRun).toBeDefined();
+
+    state = editorReducer(state, {
+      type: 'REPLACE_ONE_TEXT',
+      target: { kind: 'textRun', origPageIndex: 0, opIndex: targetRun.opIndex },
+      find: 'Sham',
+      replace: 'Raj',
+      matchCase: false,
+    });
+
+    expect(state.textPatches[0]?.[targetRun.opIndex]?.text).toBe('Dear Nitin Raj Chorage,');
+
+    const patchMap = new Map<number, Map<number, { text?: string }>>();
+    patchMap.set(
+      0,
+      new Map(Object.entries(state.textPatches[0] ?? {}).map(([k, v]) => [Number(k), v])),
+    );
+
+    const { bytes: exported } = await exportPdfDocument({
+      originalBytes: bytes,
+      pageOrder: [0],
+      pageRotations: new Map(),
+      textPatches: patchMap,
+      removedImageOps: new Map(),
+      addedTexts: [],
+      addedImages: [],
+      annotations: [],
+    });
+
+    const reParsed = await parsePdfDocument(exported);
+    expect(reParsed.pages[0].textRuns.map((r) => r.text)).toContain('Dear Nitin Raj Chorage,');
+    expect(reParsed.pages[0].textRuns.some((r) => r.text.includes('Sham'))).toBe(false);
+  });
 });

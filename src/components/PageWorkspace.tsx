@@ -35,6 +35,21 @@ function rgbCss(c: RgbColor, alpha = 1): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+let measureCanvasCtx: CanvasRenderingContext2D | null = null;
+function measureTextPx(
+  text: string,
+  fontSizePx: number,
+  cssFont: { family: string; weight: string; style: string },
+): number {
+  if (typeof document === 'undefined' || !text) return 0;
+  if (!measureCanvasCtx) {
+    measureCanvasCtx = document.createElement('canvas').getContext('2d');
+  }
+  if (!measureCanvasCtx) return 0;
+  measureCanvasCtx.font = `${cssFont.style} ${cssFont.weight} ${fontSizePx}px ${cssFont.family}`;
+  return measureCanvasCtx.measureText(text).width;
+}
+
 function sampleCanvasBg(canvas: HTMLCanvasElement | null, vx: number, vy: number): string {
   if (!canvas || canvas.width === 0 || canvas.height === 0) return '#ffffff';
   const ctx = canvas.getContext('2d');
@@ -579,7 +594,15 @@ export function PageWorkspace(props: PageWorkspaceProps) {
                     style={{
                       left: Math.max(0, origBox.left - 2),
                       top: Math.max(0, origBox.top - 1),
-                      width: origBox.width + 8,
+                      width:
+                        Math.max(
+                          origBox.width,
+                          measureTextPx(
+                            run.originalText,
+                            run.fontSize * zoom,
+                            cssFontFromPdf(run.fontFamily),
+                          ),
+                        ) + 8,
                       height: origBox.height + 2,
                       background: bgSample,
                     }}
