@@ -168,22 +168,33 @@ export function App() {
       pdfJsDoc.cleanup().catch(() => {});
       setPdfJsDoc(null);
     }
+    for (const img of state.addedImages) {
+      if (img.dataUrl.startsWith('blob:')) URL.revokeObjectURL(img.dataUrl);
+    }
     dispatch({ type: 'CLOSE_DOCUMENT' });
     setShowFind(false);
     setShowExport(false);
+    setMobileToolsOpen(false);
+    setLeftDrawerOpen(false);
+    setRightDrawerOpen(false);
+    setMobileEditState(null);
     showToast('Document closed and cleared from memory');
-  }, [pdfJsDoc, showToast]);
+  }, [pdfJsDoc, state.addedImages, showToast]);
 
-  // Ensure temporary document buffers are wiped on tab close
+  // Ensure temporary document buffers are wiped on tab close and warn if unsaved
   useEffect(() => {
-    const onUnload = () => {
+    const onUnload = (e: BeforeUnloadEvent) => {
+      if (state.isDirty) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
       if (state.originalBytes) {
         state.originalBytes.fill(0);
       }
     };
     window.addEventListener('beforeunload', onUnload);
     return () => window.removeEventListener('beforeunload', onUnload);
-  }, [state.originalBytes]);
+  }, [state.originalBytes, state.isDirty]);
 
   // Keyboard Shortcuts
   useEffect(() => {
@@ -194,6 +205,18 @@ export function App() {
         target?.tagName === 'TEXTAREA' ||
         target?.tagName === 'SELECT';
 
+      if (e.key === 'Escape') {
+        setShowFind(false);
+        setShowExport(false);
+        setShowSignature(false);
+        setShowMergeSplit(false);
+        setComparisonReport(null);
+        setMobileToolsOpen(false);
+        setLeftDrawerOpen(false);
+        setRightDrawerOpen(false);
+        setMobileEditState(null);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
         e.preventDefault();
         fileInputRef.current?.click();
@@ -420,7 +443,7 @@ export function App() {
       <input
         ref={fileInputRef}
         type="file"
-        accept="application/pdf"
+        accept=".pdf,application/pdf"
         style={{ display: 'none' }}
         onChange={async (e) => {
           const f = e.target.files?.[0];
@@ -432,7 +455,7 @@ export function App() {
       <input
         ref={imageInputRef}
         type="file"
-        accept="image/png,image/jpeg"
+        accept="image/png,image/jpeg,.png,.jpg,.jpeg"
         style={{ display: 'none' }}
         onChange={async (e) => {
           const f = e.target.files?.[0];
@@ -609,6 +632,9 @@ export function App() {
               onPatchTextRun={(origPageIndex, opIndex, patch) =>
                 dispatch({ type: 'PATCH_TEXT_RUN', origPageIndex, opIndex, patch })
               }
+              onRevertTextRun={(origPageIndex, opIndex) =>
+                dispatch({ type: 'REVERT_TEXT_RUN', origPageIndex, opIndex })
+              }
               onUpdateAddedText={(id, updates) =>
                 dispatch({ type: 'UPDATE_ADDED_TEXT', id, updates })
               }
@@ -619,7 +645,11 @@ export function App() {
               onUpdateAddedImage={(id, updates) =>
                 dispatch({ type: 'UPDATE_ADDED_IMAGE', id, updates })
               }
-              onDeleteAddedImage={(id) => dispatch({ type: 'DELETE_ADDED_IMAGE', id })}
+              onDeleteAddedImage={(id) => {
+                const target = state.addedImages.find((im) => im.id === id);
+                if (target?.dataUrl.startsWith('blob:')) URL.revokeObjectURL(target.dataUrl);
+                dispatch({ type: 'DELETE_ADDED_IMAGE', id });
+              }}
               onDeleteAnnotation={(id) => dispatch({ type: 'DELETE_ANNOTATION', id })}
               onUpdateMetadata={(field, value) =>
                 dispatch({ type: 'UPDATE_METADATA_FIELD', field, value })

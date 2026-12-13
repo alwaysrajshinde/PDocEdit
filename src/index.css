@@ -1025,44 +1025,11 @@ code,
     font-size: 16px;
     min-height: 44px;
   }
-}
 
-/* Smartphone-First Layout (< 768px) */
-@media (max-width: 767px) {
-  .top-toolbar {
-    height: 54px;
-    padding: 0 8px;
-    gap: 4px;
-  }
-
-  .top-toolbar .tb-btn {
-    min-width: 44px;
-    min-height: 44px;
-    padding: 0 8px;
-  }
-
-  .top-toolbar .tb-btn.primary {
-    min-height: 38px;
-    padding: 0 12px;
-    font-size: 13px;
-  }
-
-  .brand-mark.hide-on-mobile-doc {
-    display: none;
-  }
-
-  .meta-tag.modified {
-    display: none;
-  }
-
-  /* Hide desktop bottom toolbar & floating quick-bar on phones; use Mobile Dock instead */
+  /* Hide desktop bottom toolbar & floating quick-bar on <1024px; use Mobile/Tablet Dock instead */
   .bottom-toolbar,
   .floating-quick-bar {
     display: none !important;
-  }
-
-  .main-workspace {
-    padding: 12px 8px 20px;
   }
 
   /* Convert Left & Right Sidebars into Native Bottom Sheets on Phones */
@@ -1268,5 +1235,38 @@ code,
     padding: 12px;
     box-shadow: var(--shadow-float);
     z-index: 65;
+  }
+}
+
+/* Smartphone-Only Top Bar Refinements (< 768px) */
+@media (max-width: 767px) {
+  .top-toolbar {
+    height: 54px;
+    padding: 0 8px;
+    gap: 4px;
+  }
+
+  .top-toolbar .tb-btn {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 8px;
+  }
+
+  .top-toolbar .tb-btn.primary {
+    min-height: 38px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+
+  .brand-mark.hide-on-mobile-doc {
+    display: none;
+  }
+
+  .meta-tag.modified {
+    display: none;
+  }
+
+  .main-workspace {
+    padding: 12px 8px 20px;
   }
 }

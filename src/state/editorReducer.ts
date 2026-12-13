@@ -127,6 +127,11 @@ export type EditorAction =
       opIndex: number;
       patch: TextRunPatch;
     }
+  | {
+      type: 'REVERT_TEXT_RUN';
+      origPageIndex: number;
+      opIndex: number;
+    }
   | { type: 'ADD_TEXT'; item: PdfAddedText }
   | { type: 'UPDATE_ADDED_TEXT'; id: string; updates: Partial<PdfAddedText> }
   | { type: 'DELETE_ADDED_TEXT'; id: string }
@@ -231,6 +236,33 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
         selectedItem: mergedPatch.deleted
           ? null
           : { kind: 'textRun', origPageIndex: action.origPageIndex, opIndex: action.opIndex },
+      };
+    }
+
+    case 'REVERT_TEXT_RUN': {
+      const prevPagePatches = state.textPatches[action.origPageIndex];
+      if (!prevPagePatches || !(action.opIndex in prevPagePatches)) return state;
+      const history = pushHistory(state);
+      const nextPagePatches = { ...prevPagePatches };
+      delete nextPagePatches[action.opIndex];
+      const nextTextPatches = { ...state.textPatches };
+      if (Object.keys(nextPagePatches).length === 0) {
+        delete nextTextPatches[action.origPageIndex];
+      } else {
+        nextTextPatches[action.origPageIndex] = nextPagePatches;
+      }
+      const stillDirty =
+        Object.keys(nextTextPatches).length > 0 ||
+        state.addedTexts.length > 0 ||
+        state.addedImages.length > 0 ||
+        state.annotations.length > 0 ||
+        Object.keys(state.removedImageOps).length > 0 ||
+        Object.keys(state.metadataEdits).length > 0;
+      return {
+        ...state,
+        ...history,
+        isDirty: stillDirty,
+        textPatches: nextTextPatches,
       };
     }
 

@@ -125,7 +125,7 @@ export function SignatureModal({ onClose, onConfirm }: SignatureModalProps) {
 
   return (
     <div className="modal-backdrop">
-      <div className="modal-card">
+      <div className="modal-card" role="dialog" aria-modal="true">
         <div className="modal-header">
           <span>Create Signature</span>
           <button className="icon-mini-btn" onClick={onClose}>
@@ -293,7 +293,7 @@ export function MergeSplitModal({
 
   return (
     <div className="modal-backdrop">
-      <div className="modal-card">
+      <div className="modal-card" role="dialog" aria-modal="true">
         <div className="modal-header">
           <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <Layers size={16} /> Merge &amp; Split PDFs
@@ -323,7 +323,7 @@ export function MergeSplitModal({
             <>
               <input
                 type="file"
-                accept="application/pdf"
+                accept=".pdf,application/pdf"
                 multiple
                 onChange={async (e) => {
                   const files = Array.from(e.target.files ?? []);
@@ -419,7 +419,7 @@ export function PasswordModal({ fileName, error, onCancel, onSubmit }: PasswordM
   const [pw, setPw] = useState('');
   return (
     <div className="modal-backdrop">
-      <div className="modal-card" style={{ maxWidth: 400 }}>
+      <div className="modal-card" style={{ maxWidth: 400 }} role="dialog" aria-modal="true">
         <div className="modal-header">
           <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <Lock size={16} /> Password Required
@@ -489,7 +489,7 @@ export function ExportModal({
   );
   return (
     <div className="modal-backdrop">
-      <div className="modal-card">
+      <div className="modal-card" role="dialog" aria-modal="true">
         <div className="modal-header">
           <span>Export Modified PDF</span>
           <button className="icon-mini-btn" onClick={onClose}>
@@ -576,7 +576,7 @@ export function ComparisonModal({ report, onClose, onDownloadText }: ComparisonM
 
   return (
     <div className="modal-backdrop">
-      <div className="modal-card" style={{ maxWidth: 680 }}>
+      <div className="modal-card" style={{ maxWidth: 680 }} role="dialog" aria-modal="true">
         <div className="modal-header">
           <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <GitCompare size={16} /> Original vs Edited Document Comparison

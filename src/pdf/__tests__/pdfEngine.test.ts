@@ -213,6 +213,14 @@ describe('PDF Content-Stream Engine & Editor', () => {
     state = editorReducer(state, { type: 'REDO' });
     expect(state.isDirty).toBe(true);
 
+    state = editorReducer(state, {
+      type: 'REVERT_TEXT_RUN',
+      origPageIndex: 0,
+      opIndex: parsed.pages[0].textRuns[0].opIndex,
+    });
+    expect(state.isDirty).toBe(false);
+    expect(state.textPatches[0]).toBeUndefined();
+
     const bufRef = state.originalBytes!;
     state = editorReducer(state, { type: 'CLOSE_DOCUMENT' });
     expect(state.originalBytes).toBeNull();

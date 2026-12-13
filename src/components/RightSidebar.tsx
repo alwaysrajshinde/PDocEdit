@@ -79,6 +79,7 @@ interface RightSidebarProps {
   isOcrRunning: boolean;
   ocrProgressText: string | null;
   onPatchTextRun: (origPageIndex: number, opIndex: number, patch: TextRunPatch) => void;
+  onRevertTextRun: (origPageIndex: number, opIndex: number) => void;
   onUpdateAddedText: (id: string, updates: Partial<PdfAddedText>) => void;
   onDeleteAddedText: (id: string) => void;
   onRemoveExistingImage: (origPageIndex: number, opIndex: number) => void;
@@ -109,6 +110,7 @@ export function RightSidebar(props: RightSidebarProps) {
     isOcrRunning,
     ocrProgressText,
     onPatchTextRun,
+    onRevertTextRun,
     onUpdateAddedText,
     onDeleteAddedText,
     onRemoveExistingImage,
@@ -533,15 +535,7 @@ export function RightSidebar(props: RightSidebarProps) {
                 className="tb-btn secondary"
                 style={{ width: '100%', justifyContent: 'center' }}
                 onClick={() =>
-                  onPatchTextRun(selectedItem.origPageIndex, selectedItem.opIndex, {
-                    text: run.originalText,
-                    fontFamily: 'Original',
-                    fontSize: run.fontSize,
-                    color: run.color,
-                    dx: 0,
-                    dy: 0,
-                    deleted: false,
-                  })
+                  onRevertTextRun(selectedItem.origPageIndex, selectedItem.opIndex)
                 }
               >
                 <RotateCcw size={14} />
@@ -786,6 +780,13 @@ export function RightSidebar(props: RightSidebarProps) {
             <div>
               <strong>Embedded Images:</strong> {pageData.images.length}
             </div>
+          </div>
+        )}
+
+        {parsedDoc.security.isEncrypted && (
+          <div className="info-card warning">
+            <strong>Encrypted PDF:</strong> Original content streams are encrypted. You can add new
+            text, images, annotations, and signatures, or run local OCR on rendered pages.
           </div>
         )}
 
