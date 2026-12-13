@@ -65,6 +65,7 @@ export interface ExportOptions {
   metadata?: PdfMetadata;
   metadataEdits?: Partial<PdfMetadata>;
   updateModDate?: boolean;
+  stripPrivacyMetadata?: boolean;
 }
 
 const STANDARD_FONT_MAP: Record<Exclude<StandardFontChoice, 'Original'>, StandardFonts> = {
@@ -328,6 +329,15 @@ export async function exportPdfDocument(
         outDoc.catalog.delete(PDFName.of('Lang'));
       }
     }
+  }
+
+  if (options.stripPrivacyMetadata) {
+    outDoc.setAuthor('');
+    outDoc.setCreator('');
+    outDoc.setProducer('');
+    outDoc.setSubject('');
+    outDoc.setKeywords([]);
+    outDoc.catalog.delete(PDFName.of('Metadata'));
   }
 
   if (options.updateModDate) {

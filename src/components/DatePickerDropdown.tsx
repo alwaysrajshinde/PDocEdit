@@ -1,117 +1,13 @@
 import { Calendar, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-
-export type DateFormatStyle = 'ordinal' | 'long' | 'dmy' | 'iso';
-
-const MONTHS = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-];
+import {
+  MONTHS,
+  detectDateInText,
+  formatPdfDateChoice,
+  type DateFormatStyle,
+} from '../pdf/dateUtils';
 
 const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
-
-function getOrdinalSuffix(day: number): string {
-  if (day >= 11 && day <= 13) return 'th';
-  switch (day % 10) {
-    case 1:
-      return 'st';
-    case 2:
-      return 'nd';
-    case 3:
-      return 'rd';
-    default:
-      return 'th';
-  }
-}
-
-export function formatPdfDateChoice(date: Date, style: DateFormatStyle): string {
-  const d = date.getDate();
-  const m = date.getMonth();
-  const y = date.getFullYear();
-  const pad = (n: number) => String(n).padStart(2, '0');
-
-  switch (style) {
-    case 'ordinal':
-      return `${d}${getOrdinalSuffix(d)} ${MONTHS[m]} ${y}`;
-    case 'long':
-      return `${MONTHS[m]} ${d}, ${y}`;
-    case 'dmy':
-      return `${pad(d)}/${pad(m + 1)}/${y}`;
-    case 'iso':
-      return `${y}-${pad(m + 1)}-${pad(d)}`;
-  }
-}
-
-const DATE_PATTERN =
-  /\b(\d{1,2}(?:st|nd|rd|th)?\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4}|(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}|\d{1,2}\/\d{1,2}\/\d{4}|\d{4}-\d{2}-\d{2})\b/i;
-
-export function detectDateInText(text: string): {
-  matched: string;
-  date: Date;
-  style: DateFormatStyle;
-} | null {
-  const m = text.match(DATE_PATTERN);
-  if (!m) return null;
-  const raw = m[1];
-
-  // ISO YYYY-MM-DD
-  const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (iso) {
-    return {
-      matched: raw,
-      date: new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])),
-      style: 'iso',
-    };
-  }
-
-  // DD/MM/YYYY
-  const dmy = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (dmy) {
-    return {
-      matched: raw,
-      date: new Date(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1])),
-      style: 'dmy',
-    };
-  }
-
-  // Ordinal: 1st December 2026
-  const ord = raw.match(/^(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)\s+(\d{4})$/);
-  if (ord) {
-    const mIdx = MONTHS.findIndex((mo) => mo.toLowerCase() === ord[2].toLowerCase());
-    if (mIdx >= 0) {
-      return {
-        matched: raw,
-        date: new Date(Number(ord[3]), mIdx, Number(ord[1])),
-        style: 'ordinal',
-      };
-    }
-  }
-
-  // Long: December 13, 2026
-  const lng = raw.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/);
-  if (lng) {
-    const mIdx = MONTHS.findIndex((mo) => mo.toLowerCase() === lng[1].toLowerCase());
-    if (mIdx >= 0) {
-      return {
-        matched: raw,
-        date: new Date(Number(lng[3]), mIdx, Number(lng[2])),
-        style: 'long',
-      };
-    }
-  }
-
-  return null;
-}
 
 interface DatePickerDropdownProps {
   currentText: string;
@@ -141,9 +37,9 @@ export function DatePickerDropdown({ currentText, onApplyDate }: DatePickerDropd
     return () => document.removeEventListener('mousedown', onDocClick);
   }, [open]);
 
+  const [today] = useState<Date>(() => new Date());
   const firstDayOfMonth = new Date(viewYear, viewMonth, 1).getDay();
   const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-  const today = new Date();
 
   const shiftMonth = (delta: number) => {
     const next = new Date(viewYear, viewMonth + delta, 1);

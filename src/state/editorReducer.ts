@@ -48,6 +48,7 @@ export interface EditorState extends EditorSnapshot {
   metadata: PdfMetadata;
   metadataEdits: Partial<PdfMetadata>;
   updateModDate: boolean;
+  stripPrivacyMetadata: boolean;
   zoom: number;
   activeTool: EditorTool;
   selectedItem: SelectedItem;
@@ -66,6 +67,7 @@ export const initialEditorState: EditorState = {
   metadata: {},
   metadataEdits: {},
   updateModDate: true,
+  stripPrivacyMetadata: false,
   pageOrder: [],
   pageRotations: {},
   textPatches: {},
@@ -117,6 +119,7 @@ export type EditorAction =
   | { type: 'CLOSE_DOCUMENT' }
   | { type: 'UPDATE_METADATA_FIELD'; field: keyof PdfMetadata; value: string }
   | { type: 'SET_UPDATE_MOD_DATE'; value: boolean }
+  | { type: 'SCRUB_PRIVACY_METADATA' }
   | { type: 'SET_CURRENT_PAGE'; page: number }
   | { type: 'SET_ZOOM'; zoom: number }
   | { type: 'SET_TOOL'; tool: EditorTool }
@@ -190,6 +193,19 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
       return {
         ...state,
         updateModDate: action.value,
+      };
+
+    case 'SCRUB_PRIVACY_METADATA':
+      return {
+        ...state,
+        isDirty: true,
+        stripPrivacyMetadata: true,
+        metadataEdits: {
+          ...state.metadataEdits,
+          author: '',
+          subject: '',
+          keywords: '',
+        },
       };
 
     case 'CLOSE_DOCUMENT': {

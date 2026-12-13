@@ -364,6 +364,7 @@ export function App() {
       metadata: state.metadata,
       metadataEdits: state.metadataEdits,
       updateModDate: state.updateModDate,
+      stripPrivacyMetadata: state.stripPrivacyMetadata,
     });
   };
 
@@ -617,6 +618,7 @@ export function App() {
               parsedDoc={state.parsedDoc}
               inspection={state.inspection}
               metadataEdits={state.metadataEdits}
+              stripPrivacyMetadata={state.stripPrivacyMetadata}
               isDirty={state.isDirty}
               isOpen={rightDrawerOpen}
               onCloseDrawer={() => setRightDrawerOpen(false)}
@@ -655,6 +657,17 @@ export function App() {
               onUpdateMetadata={(field, value) =>
                 dispatch({ type: 'UPDATE_METADATA_FIELD', field, value })
               }
+              onScrubPrivacy={() => {
+                dispatch({ type: 'SCRUB_PRIVACY_METADATA' });
+                showToast('Personal metadata & XMP will be scrubbed on export');
+              }}
+              onJumpToRun={(displayPageIndex, origPageIndex, opIndex) => {
+                dispatch({ type: 'SET_CURRENT_PAGE', page: displayPageIndex });
+                dispatch({
+                  type: 'SELECT_ITEM',
+                  item: { kind: 'textRun', origPageIndex, opIndex },
+                });
+              }}
               onExportMetadataReport={() => {
                 if (!state.inspection) return;
                 const payload = JSON.stringify(

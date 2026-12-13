@@ -9,6 +9,7 @@ import {
   mergePdfDocuments,
   parsePdfDocument,
 } from '../pdfEngine';
+import { extractSmartFields } from '../smartFields';
 import { editorReducer, initialEditorState } from '../../state/editorReducer';
 
 async function createSamplePdf(): Promise<Uint8Array> {
@@ -375,5 +376,46 @@ describe('PDF Content-Stream Engine & Editor', () => {
     expect(texts).toContain('Column2');
     expect(texts.join(' ')).not.toContain('World');
     expect(texts.join(' ')).not.toContain('2026');
+  });
+
+  it('extracts Smart Fields (dates, emails, phones, amounts) and scrubs personal metadata on export', async () => {
+    const doc = await PDFDocument.create();
+    doc.setTitle('Offer Letter');
+    doc.setAuthor('HR Confidential');
+    doc.setCreator('Word 2026');
+    doc.setSubject('Private Offer');
+    const helv = await doc.embedFont(StandardFonts.Helvetica);
+    const page = doc.addPage([612, 792]);
+    page.drawText('Joining Date: 1st December 2026', { x: 50, y: 720, size: 12, font: helv });
+    page.drawText('Email ID: candidate@example.com', { x: 50, y: 700, size: 12, font: helv });
+    page.drawText('Mobile No: 9623678891', { x: 50, y: 680, size: 12, font: helv });
+    page.drawText('Salary: $12,500.00', { x: 50, y: 660, size: 12, font: helv });
+
+    const bytes = new Uint8Array(await doc.save());
+    const parsed = await parsePdfDocument(bytes);
+    const fields = extractSmartFields(parsed, [0], {});
+
+    expect(fields.find((f) => f.kind === 'date')?.value).toBe('1st December 2026');
+    expect(fields.find((f) => f.kind === 'email')?.value).toBe('candidate@example.com');
+    expect(fields.find((f) => f.kind === 'phone')?.value).toBe('9623678891');
+    expect(fields.find((f) => f.kind === 'amount')?.value).toBe('$12,500.00');
+
+    const { bytes: scrubbed } = await exportPdfDocument({
+      originalBytes: bytes,
+      pageOrder: [0],
+      pageRotations: new Map(),
+      textPatches: new Map(),
+      removedImageOps: new Map(),
+      addedTexts: [],
+      addedImages: [],
+      annotations: [],
+      stripPrivacyMetadata: true,
+    });
+
+    const scrubbedMeta = await inspectPdfMetadataAndStructure(scrubbed);
+    expect(scrubbedMeta.standard.author).toBeUndefined();
+    expect(scrubbedMeta.standard.creator).toBeUndefined();
+    expect(scrubbedMeta.standard.subject).toBeUndefined();
+    expect(scrubbedMeta.xmp.present).toBe(false);
   });
 });

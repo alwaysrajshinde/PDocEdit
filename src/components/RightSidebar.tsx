@@ -4,7 +4,10 @@ import {
   AlignRight,
   AlertTriangle,
   Download,
+  Eraser,
   FileCode2,
+  ListChecks,
+  LocateFixed,
   RotateCcw,
   ScanText,
   ShieldAlert,
@@ -13,9 +16,11 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { detectDateInText } from '../pdf/dateUtils';
 import { chooseSubstituteStandardFont, encodeTextForExistingFont } from '../pdf/fontEncoding';
 import type { ParsedDocumentData } from '../pdf/pdfEngine';
+import { extractSmartFields } from '../pdf/smartFields';
 import { DatePickerDropdown } from './DatePickerDropdown';
 import type {
   MetadataInspectionResult,
@@ -66,6 +71,7 @@ interface RightSidebarProps {
   parsedDoc: ParsedDocumentData | null;
   inspection: MetadataInspectionResult | null;
   metadataEdits: Partial<PdfMetadata>;
+  stripPrivacyMetadata: boolean;
   isDirty: boolean;
   isOpen?: boolean;
   onCloseDrawer?: () => void;
@@ -88,6 +94,8 @@ interface RightSidebarProps {
   onDeleteAddedImage: (id: string) => void;
   onDeleteAnnotation: (id: string) => void;
   onUpdateMetadata: (field: keyof PdfMetadata, value: string) => void;
+  onScrubPrivacy: () => void;
+  onJumpToRun: (displayPageIndex: number, origPageIndex: number, opIndex: number) => void;
   onExportMetadataReport: () => void;
   onRunOcr: () => void;
 }
@@ -97,6 +105,7 @@ export function RightSidebar(props: RightSidebarProps) {
     parsedDoc,
     inspection,
     metadataEdits,
+    stripPrivacyMetadata,
     isDirty,
     isOpen = false,
     onCloseDrawer,
@@ -119,11 +128,18 @@ export function RightSidebar(props: RightSidebarProps) {
     onDeleteAddedImage,
     onDeleteAnnotation,
     onUpdateMetadata,
+    onScrubPrivacy,
+    onJumpToRun,
     onExportMetadataReport,
     onRunOcr,
   } = props;
 
-  const [tab, setTab] = useState<'edit' | 'metadata' | 'integrity'>('edit');
+  const [tab, setTab] = useState<'edit' | 'fields' | 'metadata' | 'integrity'>('edit');
+
+  const smartFields = useMemo(
+    () => (parsedDoc ? extractSmartFields(parsedDoc, pageOrder, textPatches) : []),
+    [parsedDoc, pageOrder, textPatches],
+  );
 
   if (!parsedDoc) {
     return (
@@ -143,30 +159,38 @@ export function RightSidebar(props: RightSidebarProps) {
 
   const renderTabBar = () => (
     <div className="sidebar-header" style={{ padding: '6px 8px' }}>
-      <div className="seg-control" style={{ flex: 1, minWidth: 0, gridTemplateColumns: '1fr 1fr 1fr' }}>
+      <div className="seg-control" style={{ flex: 1, minWidth: 0, gridTemplateColumns: 'repeat(4, 1fr)' }}>
         <button
           className={`seg-btn ${tab === 'edit' ? 'active' : ''}`}
-          style={{ fontSize: 11.5, gap: 4 }}
+          style={{ fontSize: 11, gap: 3, padding: '0 4px' }}
           onClick={() => setTab('edit')}
         >
           <SlidersHorizontal size={12} />
           <span>Edit</span>
         </button>
         <button
+          className={`seg-btn ${tab === 'fields' ? 'active' : ''}`}
+          style={{ fontSize: 11, gap: 3, padding: '0 4px' }}
+          onClick={() => setTab('fields')}
+        >
+          <ListChecks size={12} />
+          <span>Fields</span>
+        </button>
+        <button
           className={`seg-btn ${tab === 'metadata' ? 'active' : ''}`}
-          style={{ fontSize: 11.5, gap: 4 }}
+          style={{ fontSize: 11, gap: 3, padding: '0 4px' }}
           onClick={() => setTab('metadata')}
         >
           <FileCode2 size={12} />
-          <span>Metadata</span>
+          <span>Meta</span>
         </button>
         <button
           className={`seg-btn ${tab === 'integrity' ? 'active' : ''}`}
-          style={{ fontSize: 11.5, gap: 4 }}
+          style={{ fontSize: 11, gap: 3, padding: '0 4px' }}
           onClick={() => setTab('integrity')}
         >
           <ShieldCheck size={12} />
-          <span>Integrity</span>
+          <span>Trust</span>
         </button>
       </div>
       {onCloseDrawer && (
@@ -180,6 +204,85 @@ export function RightSidebar(props: RightSidebarProps) {
       )}
     </div>
   );
+
+  // SMART FIELDS TAB
+  if (tab === 'fields') {
+    return (
+      <aside className={`right-sidebar ${isOpen ? 'open' : ''}`}>
+        {renderTabBar()}
+        <div className="inspector-body">
+          <div className="info-card">
+            <strong>Smart Fields ({smartFields.length})</strong>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+              Auto-detected dates, emails, phone numbers, and amounts. Edit here to update the PDF
+              content stream in-place.
+            </div>
+          </div>
+
+          {smartFields.length === 0 ? (
+            <div className="info-card" style={{ fontSize: 12 }}>
+              No structured dates, emails, phone numbers, or currency amounts detected in this PDF.
+            </div>
+          ) : (
+            smartFields.map((field) => (
+              <div
+                key={field.id}
+                className="field-group"
+                style={{
+                  border: '1px solid var(--hairline)',
+                  borderRadius: 'var(--radius-sm)',
+                  padding: 10,
+                  background: 'var(--bg-subtle)',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: 4,
+                  }}
+                >
+                  <span className="meta-tag">{field.label} · P{field.displayPageIndex + 1}</span>
+                  <button
+                    className="icon-mini-btn"
+                    title="Jump to field on page"
+                    onClick={() => {
+                      onJumpToRun(field.displayPageIndex, field.origPageIndex, field.opIndex);
+                      onCloseDrawer?.();
+                    }}
+                  >
+                    <LocateFixed size={13} />
+                  </button>
+                </div>
+                <input
+                  className="field-input"
+                  value={field.value}
+                  onChange={(e) => {
+                    const updated = field.fullRunText.replace(field.value, e.target.value);
+                    onPatchTextRun(field.origPageIndex, field.opIndex, { text: updated });
+                  }}
+                />
+                {field.kind === 'date' && (
+                  <div style={{ marginTop: 6 }}>
+                    <DatePickerDropdown
+                      currentText={field.fullRunText}
+                      onApplyDate={(formatted, matched) => {
+                        const updated = matched
+                          ? field.fullRunText.replace(matched, formatted)
+                          : formatted;
+                        onPatchTextRun(field.origPageIndex, field.opIndex, { text: updated });
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      </aside>
+    );
+  }
 
   // METADATA TAB
   if (tab === 'metadata' && inspection) {
@@ -270,6 +373,22 @@ export function RightSidebar(props: RightSidebarProps) {
                 ))}
               </ul>
             </div>
+          )}
+
+          {stripPrivacyMetadata ? (
+            <div className="info-card success" style={{ fontSize: 11.5 }}>
+              <strong>Privacy Scrub Enabled:</strong> Personal metadata (`Author`, `Creator`,
+              `Producer`, `Subject`, `Keywords`) and the XMP packet will be stripped on export.
+            </div>
+          ) : (
+            <button
+              className="tb-btn secondary"
+              style={{ width: '100%', justifyContent: 'center' }}
+              onClick={onScrubPrivacy}
+            >
+              <Eraser size={14} />
+              <span>Scrub Personal Metadata &amp; XMP</span>
+            </button>
           )}
 
           <button
@@ -396,22 +515,22 @@ export function RightSidebar(props: RightSidebarProps) {
                   })
                 }
               />
+              {detectDateInText(currentText) && (
+                <div style={{ marginTop: 4 }}>
+                  <DatePickerDropdown
+                    currentText={currentText}
+                    onApplyDate={(formatted, matched) => {
+                      const nextText = matched
+                        ? currentText.replace(matched, formatted)
+                        : formatted;
+                      onPatchTextRun(selectedItem.origPageIndex, selectedItem.opIndex, {
+                        text: nextText,
+                      });
+                    }}
+                  />
+                </div>
+              )}
             </div>
-
-            <DatePickerDropdown
-              key={`dp-${selectedItem.origPageIndex}-${selectedItem.opIndex}`}
-              currentText={currentText}
-              onApplyDate={(formatted, replacedMatched) => {
-                const updated = replacedMatched
-                  ? currentText.replace(replacedMatched, formatted)
-                  : currentText.trim()
-                    ? `${currentText} ${formatted}`
-                    : formatted;
-                onPatchTextRun(selectedItem.origPageIndex, selectedItem.opIndex, {
-                  text: updated,
-                });
-              }}
-            />
 
             {hasOverflow && (
               <div className="info-card warning" style={{ fontSize: 11.5 }}>
@@ -594,19 +713,6 @@ export function RightSidebar(props: RightSidebarProps) {
                 onChange={(e) => onUpdateAddedText(item.id, { text: e.target.value })}
               />
             </div>
-
-            <DatePickerDropdown
-              key={`dp-added-${item.id}`}
-              currentText={item.text}
-              onApplyDate={(formatted, replacedMatched) => {
-                const updated = replacedMatched
-                  ? item.text.replace(replacedMatched, formatted)
-                  : item.text.trim()
-                    ? `${item.text} ${formatted}`
-                    : formatted;
-                onUpdateAddedText(item.id, { text: updated });
-              }}
-            />
 
             <div className="field-group">
               <label className="field-label">Font</label>
