@@ -191,6 +191,7 @@ export function TopToolbar(props: TopToolbarProps) {
             title="Permanent Redact (removes underlying text on export)"
           >
             <EyeOff size={16} strokeWidth={1.75} />
+            <span className="compact-label">Redact</span>
           </button>
 
           <button

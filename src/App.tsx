@@ -693,6 +693,7 @@ export function App() {
                 dispatch({ type: 'SCRUB_PRIVACY_METADATA' });
                 showToast('Personal metadata & XMP will be scrubbed on export');
               }}
+              onOpenCompare={handleOpenCompare}
               onJumpToRun={(displayPageIndex, origPageIndex, opIndex) => {
                 dispatch({ type: 'SET_CURRENT_PAGE', page: displayPageIndex });
                 dispatch({

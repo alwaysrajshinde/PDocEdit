@@ -101,6 +101,7 @@ interface RightSidebarProps {
   onDeleteAnnotation: (id: string) => void;
   onUpdateMetadata: (field: keyof PdfMetadata, value: string) => void;
   onScrubPrivacy: () => void;
+  onOpenCompare: () => void;
   onJumpToRun: (displayPageIndex: number, origPageIndex: number, opIndex: number) => void;
   onExportMetadataReport: () => void;
   onRunOcr: () => void;
@@ -135,6 +136,7 @@ export function RightSidebar(props: RightSidebarProps) {
     onDeleteAnnotation,
     onUpdateMetadata,
     onScrubPrivacy,
+    onOpenCompare,
     onJumpToRun,
     onExportMetadataReport,
     onRunOcr,
@@ -182,7 +184,7 @@ export function RightSidebar(props: RightSidebarProps) {
           onClick={() => setTab('fields')}
         >
           <ListChecks size={12} />
-          <span>Fields</span>
+          <span>Fields{smartFields.length > 0 ? ` (${smartFields.length})` : ''}</span>
         </button>
         <button
           className={`seg-btn ${tab === 'metadata' ? 'active' : ''}`}
@@ -1005,6 +1007,36 @@ export function RightSidebar(props: RightSidebarProps) {
             </div>
           </div>
         )}
+
+        <div className="info-card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <strong>Quick Tools</strong>
+          {smartFields.length > 0 && (
+            <button
+              className="tb-btn secondary"
+              style={{ width: '100%', justifyContent: 'flex-start' }}
+              onClick={() => setTab('fields')}
+            >
+              <ListChecks size={14} />
+              <span>Smart Fields ({smartFields.length} detected)</span>
+            </button>
+          )}
+          <button
+            className="tb-btn secondary"
+            style={{ width: '100%', justifyContent: 'flex-start' }}
+            onClick={() => setTab('metadata')}
+          >
+            <Eraser size={14} />
+            <span>Metadata &amp; Privacy Scrub</span>
+          </button>
+          <button
+            className="tb-btn secondary"
+            style={{ width: '100%', justifyContent: 'flex-start' }}
+            onClick={onOpenCompare}
+          >
+            <ShieldCheck size={14} />
+            <span>Compare &amp; Visual Diff</span>
+          </button>
+        </div>
 
         {parsedDoc.security.isEncrypted && (
           <div className="info-card warning">
